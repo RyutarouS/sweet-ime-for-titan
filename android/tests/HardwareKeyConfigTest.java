@@ -146,9 +146,11 @@ public final class HardwareKeyConfigTest {
         check(symAndAlt.isShortcutModifierActive(0, false, false, false, false, true), "ALT activates");
         check(symAndAlt.isShortcutModifierActive(KeyEvent.META_CTRL_ON, false, false, false, false, false),
                 "Physical Ctrl activates");
+        check("Ctrl / Sym / Alt".equals(symAndAlt.modifierPrefix()), "Prefix shows Ctrl / Sym / Alt");
 
         HardwareKeyConfig ctrlOnly = new HardwareKeyConfig(true, true, true, true, true,
                 0, HardwareKeyConfig.PRESET_VIM, map);
+        check("Ctrl".equals(ctrlOnly.modifierPrefix()), "Prefix shows Ctrl when mask is 0");
         check(!ctrlOnly.consumesSymKey(), "Physical Ctrl only does not consume SYM");
         check(!ctrlOnly.isPseudoCtrlKey(KeyEvent.KEYCODE_SHIFT_RIGHT), "No pseudo-Ctrl keys in 0 mask");
         check(ctrlOnly.isShortcutModifierActive(KeyEvent.META_CTRL_ON, false, false, false, false, false),

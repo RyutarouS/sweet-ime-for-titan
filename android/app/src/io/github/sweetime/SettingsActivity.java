@@ -198,6 +198,8 @@ public final class SettingsActivity extends Activity {
 
     /** Replaces the content with page `p`. */
     private void show(String p) {
+        boolean samePage = p.equals(page) && scroll.getChildCount() > 0;
+        int savedScrollY = samePage ? scroll.getScrollY() : 0;
         page = p;
         status = null;
         enable = null;
@@ -248,8 +250,12 @@ public final class SettingsActivity extends Activity {
         }
         scroll.removeAllViews();
         scroll.addView(box);
-        scroll.scrollTo(0, 0);
-        scroll.requestFocus();
+        if (samePage) {
+            scroll.post(() -> scroll.scrollTo(0, savedScrollY));
+        } else {
+            scroll.scrollTo(0, 0);
+            scroll.requestFocus();
+        }
         updateBack();
         updateStatus();
         updateSummaries();
@@ -605,6 +611,12 @@ public final class SettingsActivity extends Activity {
             TextView line = text("・" + tip, 14, theme.text);
             line.setPadding(0, dp(4), 0, dp(4));
             guide.addView(line);
+        }
+        String lastKey = SweetIme.lastHardwareKeyInfo;
+        if (lastKey != null && !lastKey.isEmpty()) {
+            TextView diag = text("最後に検出した物理キー: " + lastKey, 12, theme.subText);
+            diag.setPadding(0, dp(8), 0, 0);
+            guide.addView(diag);
         }
     }
 

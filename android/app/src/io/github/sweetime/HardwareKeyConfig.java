@@ -518,16 +518,15 @@ final class HardwareKeyConfig {
         return (altMapped || !asciiLetter) ? unicodeWithAlt : 0;
     }
 
-    /** Short prefix shown before shortcut key labels in settings (e.g. "Sym / 右Shift"). */
+    /** Short prefix shown before shortcut key labels in settings (e.g. "Ctrl / Sym"). */
     String modifierPrefix() {
-        StringBuilder sb = new StringBuilder();
+        StringBuilder sb = new StringBuilder("Ctrl");
         for (int i = 0; i < SELECTABLE_MOD_FLAGS.length; i++) {
             if (hasPseudoCtrlFlag(SELECTABLE_MOD_FLAGS[i])) {
-                if (sb.length() > 0) sb.append(" / ");
-                sb.append(SELECTABLE_MOD_SHORT[i]);
+                sb.append(" / ").append(SELECTABLE_MOD_SHORT[i]);
             }
         }
-        return sb.length() > 0 ? sb.toString() : "Ctrl";
+        return sb.toString();
     }
 
     static String keyLabel(int keyCode) {

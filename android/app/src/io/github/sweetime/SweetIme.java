@@ -74,6 +74,8 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
     private int shownStatusIcon;
     private boolean hardwareKeySeen;
     private Toast modeToast;
+    /** Last hardware key event seen by the IME, shown in Physical Keyboard settings for troubleshooting. */
+    static volatile String lastHardwareKeyInfo = "";
 
     private static final int[] STATUS_ICONS_JP = {
         R.drawable.stat_ime_jp_a0_s0, R.drawable.stat_ime_jp_a0_s1, R.drawable.stat_ime_jp_a0_s2,
@@ -1098,7 +1100,7 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
             case KeyEvent.KEYCODE_CTRL_LEFT:
             case KeyEvent.KEYCODE_CTRL_RIGHT:
                 hwCtrlDown = true;
-                return false;
+                return !hwConfig.shortcuts.isEmpty();
             case KeyEvent.KEYCODE_SYM:
                 hwSymDown = true;
                 return hwConfig.consumesSymKey();
@@ -1204,6 +1206,7 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
                 || keyCode == KeyEvent.KEYCODE_NUM_LOCK
                 || keyCode == KeyEvent.KEYCODE_SCROLL_LOCK
                 || keyCode == KeyEvent.KEYCODE_FUNCTION) {
+            recordHardwareKey(keyCode, event, "mod");
             if (onHardwareModifierDown(keyCode, event)) {
                 consumedKeys.add(keyCode);
                 return true;
@@ -1215,15 +1218,18 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         int meta = effectiveMetaState(event, alt, shift);
 
         if (handleHardwareModeKey(keyCode, event, alt, shift)) {
+            recordHardwareKey(keyCode, event, "mode");
             consumeStickyModifiers();
             consumedKeys.add(keyCode);
             return true;
         }
         if (handleHardwareShortcut(keyCode, event)) {
+            recordHardwareKey(keyCode, event, "shortcut");
             consumeStickyModifiers();
             consumedKeys.add(keyCode);
             return true;
         }
+        recordHardwareKey(keyCode, event, english ? "en" : "jp");
         if (english) {
             if (!event.isCtrlPressed() && !hwCtrlDown && !event.isMetaPressed() && (alt || shift)) {
                 int ch = event.getUnicodeChar(meta);
@@ -1372,7 +1378,18 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         return executeHardwareAction(action);
     }
 
+    private void recordHardwareKey(int keyCode, KeyEvent event, String route) {
+        if (privateField) return;
+        lastHardwareKeyInfo = KeyEvent.keyCodeToString(keyCode).replace("KEYCODE_", "")
+                + " (code=" + keyCode
+                + ", meta=0x" + Integer.toHexString(event.getMetaState())
+                + ", ctrl=" + (event.isCtrlPressed() || hwCtrlDown)
+                + ", sym=" + (hwSymDown || (event.getMetaState() & KeyEvent.META_SYM_ON) != 0)
+                + ", route=" + route + ")";
+    }
+
     private boolean executeHardwareAction(int action) {
+        InputConnection ic = getCurrentInputConnection();
         switch (action) {
             case HardwareKeyConfig.ACTION_UP:
                 if (!english && composing) return handleHardwareEngineKey(Native.KEY_UP);
@@ -1384,11 +1401,13 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
                 return true;
             case HardwareKeyConfig.ACTION_LEFT:
                 if (!english && composing) return handleHardwareEngineKey(Native.KEY_LEFT);
-                sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_LEFT);
+                if (ic != null) moveCaret(ic, false);
+                else sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_LEFT);
                 return true;
             case HardwareKeyConfig.ACTION_RIGHT:
                 if (!english && composing) return handleHardwareEngineKey(Native.KEY_RIGHT);
-                sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_RIGHT);
+                if (ic != null) moveCaret(ic, true);
+                else sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_RIGHT);
                 return true;
             case HardwareKeyConfig.ACTION_HOME:
                 if (!english && composing) return handleHardwareEngineKey(Native.KEY_HOME);
