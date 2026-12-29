@@ -281,7 +281,7 @@ public final class SettingsActivity extends Activity {
     // ---- Pages ----
 
     private void homePage() {
-        TextView title = text("Sweet IME", 30, theme.text);
+        TextView title = text(getString(R.string.app_name), 26, theme.text);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setPadding(dp(4), dp(24), 0, 0);
         box.addView(title);
@@ -931,7 +931,7 @@ public final class SettingsActivity extends Activity {
     private void aboutPage() {
         header("このアプリについて");
         LinearLayout app = card(null);
-        TextView name = text("Sweet IME " + version(), 18, theme.text);
+        TextView name = text(getString(R.string.app_name) + " " + version(), 18, theme.text);
         name.setTypeface(Typeface.DEFAULT_BOLD);
         app.addView(name);
         TextView desc = text("辞書と AI で変換する、オープンソースの日本語入力です。", 14, theme.subText);
@@ -1108,7 +1108,8 @@ public final class SettingsActivity extends Activity {
         if (!getPackageManager().canRequestPackageInstalls()) {
             new android.app.AlertDialog.Builder(this)
                     .setTitle("インストールの許可が必要です")
-                    .setMessage("更新をインストールするには、Sweet IME に「不明なアプリのインストール」を"
+                    .setMessage("更新をインストールするには、" + getString(R.string.app_name)
+                            + " に「不明なアプリのインストール」を"
                             + "許可してください。許可したら、もう一度「ダウンロードして更新」を押してください。")
                     .setPositiveButton("設定を開く", (d, w) -> startActivity(new Intent(
                             Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()))))
@@ -1710,9 +1711,10 @@ public final class SettingsActivity extends Activity {
         }
         String current = Settings.Secure.getString(getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD);
         boolean selected = current != null && current.startsWith(getPackageName() + "/");
-        status.setText(selected ? "✓ Sweet IME を使っています"
-                : enabled ? "Sweet IME は有効です。「キーボードを切り替える」で選んでください。"
-                : "まず「キーボードを有効にする」で Sweet IME をオンにしてください。");
+        String appName = getString(R.string.app_name);
+        status.setText(selected ? "✓ " + appName + " を使っています"
+                : enabled ? appName + " は有効です。「キーボードを切り替える」で選んでください。"
+                : "まず「キーボードを有効にする」で " + appName + " をオンにしてください。");
         // Only the next step stands out; switching stays available.
         enable.setVisibility(enabled ? View.GONE : View.VISIBLE);
         pick.setVisibility(enabled ? View.VISIBLE : View.GONE);
