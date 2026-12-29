@@ -45,6 +45,18 @@ final class Prefs {
     static final String THEME = "theme";
     static final String FONT = "font";
     static final String FONT_FILE_NAME = "font_file_name";
+    /** Keep composing text when typing printable symbols/digits with Alt on a hardware keyboard. */
+    static final String HW_ALT_KEEP_COMPOSING = "hw_alt_keep_composing";
+    /** Toggle Japanese/English mode with Alt+Space on a hardware keyboard. */
+    static final String HW_ALT_SPACE_TOGGLE = "hw_alt_space_toggle";
+    /** Toggle Japanese/English mode with Shift+Space (when not selecting conversion candidates). */
+    static final String HW_SHIFT_SPACE_TOGGLE = "hw_shift_space_toggle";
+    /** Which modifier key acts as pseudo-Ctrl on a hardware keyboard (see HardwareKeyConfig). */
+    static final String HW_PSEUDO_CTRL = "hw_pseudo_ctrl";
+    /** Shortcut preset ID for pseudo-Ctrl combinations (see HardwareKeyConfig). */
+    static final String HW_SHORTCUT_PRESET = "hw_shortcut_preset";
+    /** Serialized custom shortcut bindings ("keyCode=actionId;..."). */
+    static final String HW_SHORTCUT_MAP = "hw_shortcut_map";
 
     private Prefs() {}
 
@@ -58,6 +70,11 @@ final class Prefs {
 
     static int number(Context c, String key, int def) {
         return keyboard(c).getInt(key, def);
+    }
+
+    static String text(Context c, String key, String def) {
+        String value = keyboard(c).getString(key, def);
+        return value != null ? value : def;
     }
 
     /** The row height the old three-way choice gave (Gboard-sized by default). */
