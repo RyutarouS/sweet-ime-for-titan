@@ -66,78 +66,32 @@ jobs:
             exit 0
           }
 
-          if [ "${{ github.event_name }}" != "pull_request" ]; then
-            all_true
-          fi
-          changed_paths="$RUNNER_TEMP/changed-paths"
-          if ! git diff -z --name-only --no-renames HEAD^1 HEAD > "$changed_paths"; then
+          # Full cross-platform matrix runs only for tagged releases.
+          # For PRs, main pushes, and manual runs on this Titan fork, focus on
+          # the Android APK build/smoke test (and Rust tests when crates change).
+          if [ "${{ github.ref_type }}" = "tag" ]; then
             all_true
           fi
 
           win=false
           tst=false
-          and=false
+          and=true
           lnx=false
           mac=false
 
-          while IFS= read -r -d '' f; do
-            [ -z "$f" ] && continue
-            case "$f" in
-              *.md|docs/*|eval/*|.gitignore|.github/ISSUE_TEMPLATE/*|.github/dependabot.yml|.github/workflows/release-eligibility.yml)
-                ;;
-              LICENSE*)
-                win=true; lnx=true; mac=true
-                ;;
-              Cargo.toml|*/Cargo.toml|Cargo.lock|crates/engine/*|crates/zenz/*|crates/dictc/*|crates/ui/*|scripts/build-dictionary.ps1|scripts/fetch-sudachidict.ps1|.github/workflows/windows.yml)
-                win=true; tst=true; and=true; lnx=true; mac=true
-                ;;
-              crates/tsf/*|crates/tsf-shim/*|crates/installer/*|crates/core-broker/*)
-                win=true; tst=true
-                ;;
-              crates/core-ipc/*|crates/core-server/*|crates/core-client/*)
-                win=true; lnx=true; mac=true; tst=true
-                ;;
-              scripts/build.ps1|scripts/get-zenz.ps1|scripts/test-unattended-install.ps1)
-                win=true
-                ;;
-              crates/android/*)
-                and=true; tst=true
-                ;;
-              android/*)
-                and=true
-                ;;
-              crates/fcitx5/*)
-                lnx=true; tst=true
-                ;;
-              crates/ibus/*)
-                lnx=true
-                ;;
-              nix/*|flake.nix|flake.lock|scripts/package-linux*.sh|scripts/lib-package-linux.sh|scripts/build-linux-repos.sh)
-                lnx=true
-                ;;
-              crates/macos/*)
-                mac=true; tst=true
-                ;;
-              macos/*|.github/workflows/macos.yml)
-                mac=true
-                ;;
-              crates/settings/*)
-                win=true; lnx=true; mac=true; tst=true
-                ;;
-              crates/cli/*)
-                tst=true
-                ;;
-              assets/*)
-                win=true; and=true; lnx=true; mac=true
-                ;;
-              crates/*)
-                win=true; tst=true; and=true; lnx=true; mac=true
-                ;;
-              *)
-                win=true; tst=true; and=true; lnx=true; mac=true
-                ;;
-            esac
-          done < "$changed_paths"
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            changed_paths="$RUNNER_TEMP/changed-paths"
+            if git diff -z --name-only --no-renames HEAD^1 HEAD > "$changed_paths"; then
+              while IFS= read -r -d '' f; do
+                [ -z "$f" ] && continue
+                case "$f" in
+                  Cargo.toml|*/Cargo.toml|Cargo.lock|crates/*)
+                    tst=true
+                    ;;
+                esac
+              done < "$changed_paths"
+            fi
+          fi
 
           {
             echo "windows=$win"
@@ -446,7 +400,7 @@ jobs:
   linux:
     name: Test fcitx5 (${{ matrix.arch }})
     needs: changes
-    # Always expand the matrix so both required checks run for every PR.
+    if: needs.changes.outputs.linux == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -768,6 +722,7 @@ jobs:
 
   audit:
     name: Audit dependencies
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

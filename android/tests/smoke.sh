@@ -140,7 +140,14 @@ printf '%s\n' 'Sweet IME converted and committed physical keyboard input'
 # still asks for the IME, which shows no keys and then the candidate row once
 # there are candidates. CI gives the emulator a hardware keyboard for this.
 adb shell settings put secure show_ime_with_hard_keyboard 0
-adb shell input tap "$x" "$y"
+sleep 1
+for ((attempt = 0; attempt < 3; attempt++)); do
+    adb shell input tap "$x" "$y"
+    if adb shell dumpsys input_method | grep -q 'mShowInputRequested=true'; then
+        break
+    fi
+    sleep 0.5
+done
 wait_for_state 'mShowInputRequested=true' input_method
 wait_for_state 'mIsInputViewShown=false' input_method
 adb shell input keyevent KEYCODE_MOVE_END
