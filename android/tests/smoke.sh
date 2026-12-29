@@ -121,7 +121,8 @@ wait_for_state 'mCursorCandStart=-1 mCursorCandEnd=-1' input_method
 wait_for_state 'mInputShown=false' input_method
 
 adb shell uiautomator dump /sdcard/sweet-ime-smoke.xml
-adb shell cat /sdcard/sweet-ime-smoke.xml | python3 -c '
+position=$(adb shell cat /sdcard/sweet-ime-smoke.xml | python3 -c '
+import re
 import sys
 import xml.etree.ElementTree as ET
 
@@ -129,11 +130,14 @@ for field in ET.parse(sys.stdin).iter("node"):
     if field.get("package") == "io.github.sweetime" and field.get("class") == "android.widget.EditText":
         actual = field.get("text")
         if actual == "会議":
+            left, top, right, bottom = map(int, re.findall(r"\d+", field.get("bounds", "")))
+            print((left + right) // 2, (top + bottom) // 2)
             break
         sys.exit(f"Expected the committed conversion 会議, got {actual!r}")
 else:
     sys.exit("Sweet IME settings lost its test field")
-'
+')
+read -r x y <<< "$position"
 printf '%s\n' 'Sweet IME converted and committed physical keyboard input'
 
 # Phones hide the soft keys while a hardware keyboard is attached. The field
