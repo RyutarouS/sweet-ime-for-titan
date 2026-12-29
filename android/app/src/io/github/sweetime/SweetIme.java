@@ -69,13 +69,15 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
     private boolean hwRightShiftDown;
     private boolean hwLeftShiftDown;
     private boolean hwAltDown;
+    private final HardwareKeyConfig.StickyModifier stickyCtrl = new HardwareKeyConfig.StickyModifier();
     private final HardwareKeyConfig.StickyModifier stickyAlt = new HardwareKeyConfig.StickyModifier();
     private final HardwareKeyConfig.StickyModifier stickyShift = new HardwareKeyConfig.StickyModifier();
     private int shownStatusIcon;
     private boolean hardwareKeySeen;
     private Toast modeToast;
-    /** Last hardware key event seen by the IME, shown in Physical Keyboard settings for troubleshooting. */
+    /** Recent hardware key events seen by the IME, shown in Physical Keyboard settings for troubleshooting. */
     static volatile String lastHardwareKeyInfo = "";
+    private final java.util.ArrayDeque<String> recentHardwareKeys = new java.util.ArrayDeque<>();
 
     private static final int[] STATUS_ICONS_JP = {
         R.drawable.stat_ime_jp_a0_s0, R.drawable.stat_ime_jp_a0_s1, R.drawable.stat_ime_jp_a0_s2,
@@ -1042,6 +1044,7 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         hwRightShiftDown = false;
         hwLeftShiftDown = false;
         hwAltDown = false;
+        stickyCtrl.reset();
         stickyAlt.reset();
         stickyShift.reset();
     }
@@ -1078,9 +1081,16 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
 
     private void consumeStickyModifiers() {
         if (!hwConfig.stickyModifiers) return;
+        stickyCtrl.onNonModifierKey();
         stickyAlt.onNonModifierKey();
         stickyShift.onNonModifierKey();
         updateStatusIcon();
+    }
+
+    private boolean isStickyCtrlKey(int keyCode) {
+        return hwConfig.stickyModifiers
+                && (keyCode == KeyEvent.KEYCODE_CTRL_LEFT || keyCode == KeyEvent.KEYCODE_CTRL_RIGHT)
+                && !hwConfig.shortcuts.isEmpty();
     }
 
     private boolean isStickyAltKey(int keyCode) {
@@ -1100,6 +1110,18 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
             case KeyEvent.KEYCODE_CTRL_LEFT:
             case KeyEvent.KEYCODE_CTRL_RIGHT:
                 hwCtrlDown = true;
+                if (isStickyCtrlKey(keyCode)) {
+                    int before = stickyCtrl.indicatorState();
+                    stickyCtrl.onKeyDown(event.getRepeatCount());
+                    int after = stickyCtrl.indicatorState();
+                    if (before != HardwareKeyConfig.StickyModifier.LOCKED
+                            && after == HardwareKeyConfig.StickyModifier.LOCKED) {
+                        showModeToast("Ctrl ロック");
+                    } else if (before == HardwareKeyConfig.StickyModifier.LOCKED
+                            && after == HardwareKeyConfig.StickyModifier.OFF) {
+                        showModeToast("Ctrl 解除");
+                    }
+                }
                 return !hwConfig.shortcuts.isEmpty();
             case KeyEvent.KEYCODE_SYM:
                 hwSymDown = true;
@@ -1142,9 +1164,12 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
             case KeyEvent.KEYCODE_CTRL_LEFT:
             case KeyEvent.KEYCODE_CTRL_RIGHT:
                 hwCtrlDown = false;
+                if (isStickyCtrlKey(keyCode)) stickyCtrl.onKeyUp();
+                recordHardwareKeyEvent(KeyEvent.keyCodeToString(keyCode).replace("KEYCODE_", "") + "↑");
                 break;
             case KeyEvent.KEYCODE_SYM:
                 hwSymDown = false;
+                recordHardwareKeyEvent("SYM↑");
                 break;
             case KeyEvent.KEYCODE_SHIFT_RIGHT:
                 hwRightShiftDown = false;
@@ -1169,6 +1194,11 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
 
     private boolean isConvertingNow() {
         return !english && composing && ctx != 0 && Native.converting(ctx);
+    }
+
+    private boolean effectiveCtrl(KeyEvent event) {
+        return event.isCtrlPressed() || hwCtrlDown
+                || (hwConfig.stickyModifiers && stickyCtrl.isActive());
     }
 
     private boolean effectiveAlt(KeyEvent event) {
@@ -1206,24 +1236,26 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
                 || keyCode == KeyEvent.KEYCODE_NUM_LOCK
                 || keyCode == KeyEvent.KEYCODE_SCROLL_LOCK
                 || keyCode == KeyEvent.KEYCODE_FUNCTION) {
-            recordHardwareKey(keyCode, event, "mod");
-            if (onHardwareModifierDown(keyCode, event)) {
+            boolean consumed = onHardwareModifierDown(keyCode, event);
+            recordHardwareKey(keyCode, event, consumed ? "mod*" : "mod");
+            if (consumed) {
                 consumedKeys.add(keyCode);
                 return true;
             }
             return super.onKeyDown(keyCode, event);
         }
+        boolean ctrl = effectiveCtrl(event);
         boolean alt = effectiveAlt(event);
         boolean shift = effectiveShift(event);
         int meta = effectiveMetaState(event, alt, shift);
 
-        if (handleHardwareModeKey(keyCode, event, alt, shift)) {
+        if (handleHardwareModeKey(keyCode, event, ctrl, alt, shift)) {
             recordHardwareKey(keyCode, event, "mode");
             consumeStickyModifiers();
             consumedKeys.add(keyCode);
             return true;
         }
-        if (handleHardwareShortcut(keyCode, event)) {
+        if (handleHardwareShortcut(keyCode, event, ctrl)) {
             recordHardwareKey(keyCode, event, "shortcut");
             consumeStickyModifiers();
             consumedKeys.add(keyCode);
@@ -1243,6 +1275,7 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
                 }
             }
             if (keyCode == KeyEvent.KEYCODE_ESCAPE) {
+                stickyCtrl.reset();
                 stickyAlt.reset();
                 stickyShift.reset();
                 updateStatusIcon();
@@ -1254,14 +1287,14 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         // Right after committing a reading with letters left in it (とーkん),
         // Backspace edits the reading again, as on the soft keyboard.
         if (keyCode == KeyEvent.KEYCODE_DEL && !composing && undoTarget != null && ctx != 0
-                && !event.isCtrlPressed() && !hwCtrlDown && !alt && !event.isMetaPressed()
+                && !ctrl && !alt && !event.isMetaPressed()
                 && !shift && Native.backspaceReopens(ctx) && takeBack(true)) {
             consumeStickyModifiers();
             consumedKeys.add(keyCode);
             return true;
         }
         if (keyCode == KeyEvent.KEYCODE_DEL
-                && (event.isCtrlPressed() || hwCtrlDown)
+                && ctrl
                 && !alt
                 && !event.isMetaPressed()
                 && !shift) {
@@ -1271,9 +1304,11 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
                 consumedKeys.add(keyCode);
                 return true;
             }
+            consumeStickyModifiers();
             return super.onKeyDown(keyCode, event);
         }
         if (event.isCtrlPressed() || hwCtrlDown || event.isMetaPressed()) {
+            consumeStickyModifiers();
             return super.onKeyDown(keyCode, event);
         }
         if (alt) {
@@ -1297,6 +1332,7 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
             return true;
         }
         if (keyCode == KeyEvent.KEYCODE_ESCAPE) {
+            stickyCtrl.reset();
             stickyAlt.reset();
             stickyShift.reset();
             updateStatusIcon();
@@ -1313,8 +1349,7 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         return super.onKeyUp(keyCode, event);
     }
 
-    private boolean handleHardwareModeKey(int keyCode, KeyEvent event, boolean alt, boolean shift) {
-        boolean ctrl = event.isCtrlPressed() || hwCtrlDown;
+    private boolean handleHardwareModeKey(int keyCode, KeyEvent event, boolean ctrl, boolean alt, boolean shift) {
         switch (keyCode) {
             case KeyEvent.KEYCODE_SPACE:
                 if (alt && !ctrl && !event.isMetaPressed() && !shift && hwConfig.altSpaceToggle) {
@@ -1364,10 +1399,10 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         }
     }
 
-    private boolean handleHardwareShortcut(int keyCode, KeyEvent event) {
+    private boolean handleHardwareShortcut(int keyCode, KeyEvent event, boolean ctrl) {
         if (event.isMetaPressed()) return false;
         if (!hwConfig.isShortcutModifierActive(event.getMetaState(),
-                hwCtrlDown, hwSymDown, hwRightShiftDown, hwLeftShiftDown, hwAltDown)) {
+                ctrl, hwSymDown, hwRightShiftDown, hwLeftShiftDown, hwAltDown)) {
             return false;
         }
         int action = hwConfig.actionFor(keyCode);
@@ -1378,14 +1413,18 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         return executeHardwareAction(action);
     }
 
+    private void recordHardwareKeyEvent(String entry) {
+        if (privateField) return;
+        recentHardwareKeys.addLast(entry);
+        while (recentHardwareKeys.size() > 4) recentHardwareKeys.removeFirst();
+        lastHardwareKeyInfo = String.join(" → ", recentHardwareKeys);
+    }
+
     private void recordHardwareKey(int keyCode, KeyEvent event, String route) {
         if (privateField) return;
-        lastHardwareKeyInfo = KeyEvent.keyCodeToString(keyCode).replace("KEYCODE_", "")
-                + " (code=" + keyCode
-                + ", meta=0x" + Integer.toHexString(event.getMetaState())
-                + ", ctrl=" + (event.isCtrlPressed() || hwCtrlDown)
-                + ", sym=" + (hwSymDown || (event.getMetaState() & KeyEvent.META_SYM_ON) != 0)
-                + ", route=" + route + ")";
+        String name = KeyEvent.keyCodeToString(keyCode).replace("KEYCODE_", "");
+        recordHardwareKeyEvent(name + "↓(0x" + Integer.toHexString(event.getMetaState())
+                + "," + route + ")");
     }
 
     private boolean executeHardwareAction(int action) {
