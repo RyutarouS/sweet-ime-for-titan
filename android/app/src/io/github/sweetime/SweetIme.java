@@ -64,6 +64,7 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
     private boolean floatingShowRequested;
     private final java.util.HashSet<Integer> consumedKeys = new java.util.HashSet<>();
     private HardwareKeyConfig hwConfig = HardwareKeyConfig.defaults();
+    private boolean hwCtrlDown;
     private boolean hwSymDown;
     private boolean hwRightShiftDown;
     private boolean hwLeftShiftDown;
@@ -1014,6 +1015,7 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
     }
 
     private void clearHardwareModifiers() {
+        hwCtrlDown = false;
         hwSymDown = false;
         hwRightShiftDown = false;
         hwLeftShiftDown = false;
@@ -1022,6 +1024,10 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
 
     private void onHardwareModifierDown(int keyCode) {
         switch (keyCode) {
+            case KeyEvent.KEYCODE_CTRL_LEFT:
+            case KeyEvent.KEYCODE_CTRL_RIGHT:
+                hwCtrlDown = true;
+                break;
             case KeyEvent.KEYCODE_SYM:
                 hwSymDown = true;
                 break;
@@ -1042,6 +1048,10 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
 
     private void onHardwareModifierUp(int keyCode) {
         switch (keyCode) {
+            case KeyEvent.KEYCODE_CTRL_LEFT:
+            case KeyEvent.KEYCODE_CTRL_RIGHT:
+                hwCtrlDown = false;
+                break;
             case KeyEvent.KEYCODE_SYM:
                 hwSymDown = false;
                 break;
@@ -1195,9 +1205,9 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
     }
 
     private boolean handleHardwareShortcut(int keyCode, KeyEvent event) {
-        if (event.isCtrlPressed() || event.isMetaPressed()) return false;
-        if (!hwConfig.isPseudoCtrlActive(event.getMetaState(),
-                hwSymDown, hwRightShiftDown, hwLeftShiftDown, hwAltDown)) {
+        if (event.isMetaPressed()) return false;
+        if (!hwConfig.isShortcutModifierActive(event.getMetaState(),
+                hwCtrlDown, hwSymDown, hwRightShiftDown, hwLeftShiftDown, hwAltDown)) {
             return false;
         }
         int action = hwConfig.actionFor(keyCode);

@@ -102,8 +102,9 @@ public final class HardwareKeyConfigTest {
                 HardwareKeyConfig.MOD_SYM_OR_RIGHT_SHIFT, HardwareKeyConfig.PRESET_OFF,
                 HardwareKeyConfig.presetMap(HardwareKeyConfig.PRESET_OFF));
         check(!off.consumesSymKey(), "OFF preset does not consume SYM");
-        check(!off.isPseudoCtrlActive(KeyEvent.META_SYM_ON, true, true, true, true),
-                "OFF preset never activates pseudo-Ctrl");
+        check(!off.isShortcutModifierActive(KeyEvent.META_SYM_ON | KeyEvent.META_CTRL_ON,
+                true, true, true, true, false),
+                "OFF preset never activates shortcuts");
     }
 
     private static void testPseudoCtrlModifierModes() {
@@ -112,38 +113,59 @@ public final class HardwareKeyConfigTest {
         HardwareKeyConfig symOrRight = new HardwareKeyConfig(true, true, true,
                 HardwareKeyConfig.MOD_SYM_OR_RIGHT_SHIFT, HardwareKeyConfig.PRESET_AQUAMOZC, map);
         check(symOrRight.consumesSymKey(), "Sym/RightShift consumes SYM");
-        check(symOrRight.isPseudoCtrlActive(0, true, false, false, false), "Tracked SYM activates");
-        check(symOrRight.isPseudoCtrlActive(KeyEvent.META_SYM_ON, false, false, false, false), "META_SYM_ON activates");
-        check(symOrRight.isPseudoCtrlActive(0, false, true, false, false), "Tracked RightShift activates");
-        check(symOrRight.isPseudoCtrlActive(KeyEvent.META_SHIFT_RIGHT_ON, false, false, false, false),
+        check(symOrRight.isShortcutModifierActive(0, false, true, false, false, false), "Tracked SYM activates");
+        check(symOrRight.isShortcutModifierActive(KeyEvent.META_SYM_ON, false, false, false, false, false),
+                "META_SYM_ON activates");
+        check(symOrRight.isShortcutModifierActive(0, false, false, true, false, false), "Tracked RightShift activates");
+        check(symOrRight.isShortcutModifierActive(KeyEvent.META_SHIFT_RIGHT_ON, false, false, false, false, false),
                 "META_SHIFT_RIGHT_ON activates");
-        check(!symOrRight.isPseudoCtrlActive(KeyEvent.META_SHIFT_LEFT_ON, false, false, true, false),
+        check(symOrRight.isShortcutModifierActive(KeyEvent.META_CTRL_ON, false, false, false, false, false),
+                "Physical Ctrl activates in Sym/RightShift mode too");
+        check(!symOrRight.isShortcutModifierActive(KeyEvent.META_SHIFT_LEFT_ON, false, false, false, true, false),
                 "LeftShift alone does not activate Sym/RightShift");
-        check(!symOrRight.isPseudoCtrlActive(0, false, false, false, false), "No modifier does not activate");
+        check(!symOrRight.isShortcutModifierActive(0, false, false, false, false, false),
+                "No modifier does not activate");
 
         HardwareKeyConfig symOnly = new HardwareKeyConfig(true, true, true,
                 HardwareKeyConfig.MOD_SYM, HardwareKeyConfig.PRESET_AQUAMOZC, map);
         check(symOnly.consumesSymKey(), "SYM only consumes SYM");
-        check(symOnly.isPseudoCtrlActive(0, true, false, false, false), "SYM activates SYM only");
-        check(!symOnly.isPseudoCtrlActive(KeyEvent.META_SHIFT_RIGHT_ON, false, true, false, false),
+        check(symOnly.isShortcutModifierActive(0, false, true, false, false, false), "SYM activates SYM only");
+        check(!symOnly.isShortcutModifierActive(KeyEvent.META_SHIFT_RIGHT_ON, false, false, true, false, false),
                 "RightShift does not activate SYM only");
 
         HardwareKeyConfig rightOnly = new HardwareKeyConfig(true, true, true,
                 HardwareKeyConfig.MOD_RIGHT_SHIFT, HardwareKeyConfig.PRESET_AQUAMOZC, map);
         check(!rightOnly.consumesSymKey(), "RightShift only does not consume SYM");
-        check(rightOnly.isPseudoCtrlActive(0, false, true, false, false), "RightShift activates");
-        check(!rightOnly.isPseudoCtrlActive(KeyEvent.META_SYM_ON, true, false, false, false),
+        check(rightOnly.isShortcutModifierActive(0, false, false, true, false, false), "RightShift activates");
+        check(!rightOnly.isShortcutModifierActive(KeyEvent.META_SYM_ON, false, true, false, false, false),
                 "SYM does not activate RightShift only");
 
         HardwareKeyConfig altMode = new HardwareKeyConfig(true, true, true,
                 HardwareKeyConfig.MOD_ALT, HardwareKeyConfig.PRESET_AQUAMOZC, map);
-        check(altMode.isPseudoCtrlActive(KeyEvent.META_ALT_ON, false, false, false, false), "Alt activates Alt mode");
-        check(altMode.isPseudoCtrlActive(0, false, false, false, true), "Tracked Alt activates Alt mode");
+        check(altMode.isShortcutModifierActive(KeyEvent.META_ALT_ON, false, false, false, false, false),
+                "Alt activates Alt mode");
+        check(altMode.isShortcutModifierActive(0, false, false, false, false, true),
+                "Tracked Alt activates Alt mode");
 
-        HardwareKeyConfig noneMode = new HardwareKeyConfig(true, true, true,
-                HardwareKeyConfig.MOD_NONE, HardwareKeyConfig.PRESET_AQUAMOZC, map);
-        check(!noneMode.isPseudoCtrlActive(KeyEvent.META_SYM_ON | KeyEvent.META_SHIFT_RIGHT_ON,
-                true, true, true, true), "NONE mode never activates");
+        // Physical Ctrl only mode: physical Ctrl activates configured shortcuts (e.g. Vim HJKL),
+        // while Sym/Shift/Alt do not, and Ctrl+Alt / Ctrl+Meta fall through.
+        HardwareKeyConfig ctrlOnly = new HardwareKeyConfig(true, true, true,
+                HardwareKeyConfig.MOD_NONE, HardwareKeyConfig.PRESET_VIM,
+                HardwareKeyConfig.presetMap(HardwareKeyConfig.PRESET_VIM));
+        check(!ctrlOnly.consumesSymKey(), "Physical Ctrl only does not consume SYM");
+        check(ctrlOnly.isShortcutModifierActive(KeyEvent.META_CTRL_ON, false, false, false, false, false),
+                "META_CTRL_ON activates in physical Ctrl only mode");
+        check(ctrlOnly.isShortcutModifierActive(0, true, false, false, false, false),
+                "Tracked physical Ctrl activates in physical Ctrl only mode");
+        check(!ctrlOnly.isShortcutModifierActive(KeyEvent.META_SYM_ON | KeyEvent.META_SHIFT_RIGHT_ON,
+                false, true, true, true, false),
+                "Pseudo-Ctrl keys do not activate in physical Ctrl only mode");
+        check(!ctrlOnly.isShortcutModifierActive(KeyEvent.META_CTRL_ON | KeyEvent.META_ALT_ON,
+                true, false, false, false, true),
+                "Ctrl+Alt falls through");
+        check(!ctrlOnly.isShortcutModifierActive(KeyEvent.META_CTRL_ON | KeyEvent.META_META_ON,
+                true, false, false, false, false),
+                "Ctrl+Meta falls through");
     }
 
     private static void testSerializationRoundTrip() {

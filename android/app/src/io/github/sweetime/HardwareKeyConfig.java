@@ -31,7 +31,7 @@ final class HardwareKeyConfig {
         "左Shift キーのみ",
         "Shift キー（左右）",
         "Alt キー",
-        "使わない（物理Ctrlのみ）",
+        "物理Ctrlキーのみ（擬似Ctrlなし）",
     };
 
     // Shortcut presets.
@@ -286,30 +286,37 @@ final class HardwareKeyConfig {
     }
 
     /**
-     * Returns whether the configured pseudo-Ctrl modifier is currently active,
-     * combining Android's KeyEvent meta state with tracked physical key state
-     * (necessary on devices such as the Unihertz Titan where SYM does not
-     * always set META_SYM_ON).
+     * Returns whether either the physical Ctrl key (without Alt/Meta) or the
+     * configured pseudo-Ctrl modifier is currently active, combining Android's
+     * KeyEvent meta state with tracked physical key state (necessary on devices
+     * such as the Unihertz Titan where SYM does not always set META_SYM_ON).
      */
-    boolean isPseudoCtrlActive(int metaState, boolean symDown, boolean rightShiftDown,
-                               boolean leftShiftDown, boolean altDown) {
-        if (shortcuts.isEmpty() || pseudoCtrlMode == MOD_NONE) return false;
+    boolean isShortcutModifierActive(int metaState, boolean ctrlDown, boolean symDown,
+                                     boolean rightShiftDown, boolean leftShiftDown,
+                                     boolean altDown) {
+        if (shortcuts.isEmpty()) return false;
+        if ((metaState & KeyEvent.META_META_ON) != 0) return false;
+        boolean ctrl = ctrlDown || (metaState & KeyEvent.META_CTRL_ON) != 0;
+        boolean alt = altDown || (metaState & KeyEvent.META_ALT_ON) != 0;
+        if (ctrl) {
+            return !alt;
+        }
+        if (pseudoCtrlMode == MOD_NONE) return false;
         boolean sym = symDown || (metaState & KeyEvent.META_SYM_ON) != 0;
         boolean rightShift = rightShiftDown || (metaState & KeyEvent.META_SHIFT_RIGHT_ON) != 0;
         boolean leftShift = leftShiftDown || (metaState & KeyEvent.META_SHIFT_LEFT_ON) != 0;
         boolean anyShift = rightShift || leftShift || (metaState & KeyEvent.META_SHIFT_ON) != 0;
-        boolean alt = altDown || (metaState & KeyEvent.META_ALT_ON) != 0;
         switch (pseudoCtrlMode) {
             case MOD_SYM_OR_RIGHT_SHIFT:
-                return sym || rightShift;
+                return !alt && (sym || rightShift);
             case MOD_SYM:
-                return sym;
+                return !alt && sym;
             case MOD_RIGHT_SHIFT:
-                return rightShift;
+                return !alt && rightShift;
             case MOD_LEFT_SHIFT:
-                return leftShift;
+                return !alt && leftShift;
             case MOD_ANY_SHIFT:
-                return anyShift;
+                return !alt && anyShift;
             case MOD_ALT:
                 return alt;
             default:
@@ -401,8 +408,11 @@ final class HardwareKeyConfig {
     /** Summary line for the home page entry. */
     static String summary(Context context) {
         HardwareKeyConfig cfg = load(context);
-        if (cfg.pseudoCtrlMode == MOD_NONE || cfg.preset == PRESET_OFF) {
+        if (cfg.preset == PRESET_OFF || cfg.shortcuts.isEmpty()) {
             return "Alt記号入力・日英切替";
+        }
+        if (cfg.pseudoCtrlMode == MOD_NONE) {
+            return "物理Ctrl・" + PRESET_LABELS[cfg.preset];
         }
         return cfg.modifierPrefix() + " 擬似Ctrl・" + PRESET_LABELS[cfg.preset];
     }
