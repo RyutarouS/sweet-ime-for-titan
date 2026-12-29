@@ -74,6 +74,16 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
     private final HardwareKeyConfig.StickyModifier stickyShift = new HardwareKeyConfig.StickyModifier();
     private int shownStatusIcon;
     private boolean hardwareKeySeen;
+    private boolean hwSymUsedAsChord;
+    private boolean hwPanelOpen;
+    /** Pending panel to open once inputRoot is created (1=emoji, 2=clipboard). */
+    private int pendingHwPanel;
+    private int longPressKeyCode;
+    private boolean longPressTriggered;
+    private boolean longPressInEnglish;
+    private boolean longPressCanReplaceJp;
+    private String lastPreeditText = "";
+    private boolean lastPreeditAtEnd = true;
     private Toast modeToast;
     /** Recent hardware key events seen by the IME, shown in Physical Keyboard settings for troubleshooting. */
     static volatile String lastHardwareKeyInfo = "";
@@ -421,12 +431,17 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
                     if (emojiOpen) {
                         emojiOpen = false;
                         updatePanelVisibility();
+                        closeHardwarePanelIfNeeded();
                         return;
                     }
                     clipboardOpen = !clipboardOpen;
                     candidatesExpanded = false;
                     updatePanelVisibility();
-                    if (clipboardOpen) clipboardPanel.open(theme);
+                    if (clipboardOpen) {
+                        clipboardPanel.open(theme);
+                    } else {
+                        closeHardwarePanelIfNeeded();
+                    }
                 });
         toolbar.addView(clipboardButton, new LinearLayout.LayoutParams(dp(TOOLBAR_BUTTON_DP), dp(48)));
         root.addView(toolbar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
@@ -481,6 +496,7 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
             @Override public void onClose() {
                 emojiOpen = false;
                 updatePanelVisibility();
+                closeHardwarePanelIfNeeded();
             }
         });
         emojiPanel.setVisibility(View.GONE);
@@ -545,6 +561,7 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
     /** Shows the current candidates in the floating window, or hides it. */
     private void showFloatingCandidates() {
         if (hwCandidateRoot == null) return;
+        hwCandidateRoot.setBottomBar(hwConfig.candidateStyle == HardwareKeyConfig.CANDIDATE_BOTTOM_BAR);
         hwCandidateRoot.show(candidateItems, selectedCandidate, currentTheme(), displayFont,
                 candidateClickListener);
     }
@@ -610,7 +627,7 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
 
     @Override
     public boolean onEvaluateInputViewShown() {
-        return softKeysShown() || hardwareCandidates;
+        return softKeysShown() || hardwareCandidates || emojiOpen || clipboardOpen || pendingHwPanel != 0;
     }
 
     @Override
@@ -655,6 +672,61 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         setInputLayout();
     }
 
+    private void openClipboardPanel() {
+        if (clipboardPanel == null) return;
+        cancelCloud();
+        clearUndo();
+        if (composing && ctx != 0) apply(Native.commitAll(ctx));
+        emojiOpen = false;
+        candidatesExpanded = false;
+        clipboardOpen = true;
+        clipboardPanel.setInputActive(true, effectivePrivate());
+        updatePanelVisibility();
+        clipboardPanel.open(currentTheme());
+    }
+
+    /** Opens or toggles the emoji or clipboard panel from a physical keyboard shortcut. */
+    private void openHardwarePanel(boolean emoji) {
+        if ((emoji && emojiOpen) || (!emoji && clipboardOpen)) {
+            closeHardwarePanel();
+            return;
+        }
+        leaveHardwareCandidates();
+        hwPanelOpen = true;
+        if (inputRoot == null) {
+            pendingHwPanel = emoji ? 1 : 2;
+            updateInputViewShown();
+            requestShowSelf(0);
+            return;
+        }
+        pendingHwPanel = 0;
+        if (emoji) {
+            onEmoji();
+        } else {
+            openClipboardPanel();
+        }
+        updateInputViewShown();
+        requestShowSelf(0);
+    }
+
+    private void closeHardwarePanel() {
+        emojiOpen = false;
+        clipboardOpen = false;
+        pendingHwPanel = 0;
+        updatePanelVisibility();
+        closeHardwarePanelIfNeeded();
+    }
+
+    private void closeHardwarePanelIfNeeded() {
+        if (!hwPanelOpen) return;
+        hwPanelOpen = false;
+        pendingHwPanel = 0;
+        if (!softKeysShown()) {
+            updateInputViewShown();
+            requestHideSelf(0);
+        }
+    }
+
     /**
      * Closes the window, for the soft keys next time. Hardware mode lasts
      * until onWindowHidden: onFinishInputView would otherwise treat this as
@@ -697,7 +769,7 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         if (attr != null && (attr.imeOptions & EditorInfo.IME_FLAG_NO_EXTRACT_UI) != 0) return false;
         // The candidate row for a hardware keyboard, or the empty window
         // before it, must not open the landscape extract editor.
-        return !hardwareCandidates && softKeysShown() && super.onEvaluateFullscreenMode();
+        return !hardwareCandidates && !hwPanelOpen && softKeysShown() && super.onEvaluateFullscreenMode();
     }
 
     @Override
@@ -709,6 +781,8 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         if (hardwareCandidates) stopCursorUpdates();
         hardwareCandidates = false;
         floatingShowRequested = false;
+        hwPanelOpen = false;
+        pendingHwPanel = 0;
         // A hidden keyboard keeps only the shared, memory-mapped model
         // weights, as an application in the background does on Windows.
         Native.releaseMemory();
@@ -803,6 +877,10 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         hidingInput = false;
         consumedKeys.clear();
         clearHardwareModifiers();
+        hwPanelOpen = false;
+        pendingHwPanel = 0;
+        lastPreeditText = "";
+        lastPreeditAtEnd = true;
         hwConfig = HardwareKeyConfig.load(this);
         cancelLive();
         cancelCloud();
@@ -915,6 +993,15 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
             } else if (!restarting) {
                 keyboard.showLetters();
             }
+            if (pendingHwPanel != 0) {
+                int panel = pendingHwPanel;
+                pendingHwPanel = 0;
+                if (panel == 1) {
+                    onEmoji();
+                } else if (panel == 2) {
+                    openClipboardPanel();
+                }
+            }
         }
         updateKeys();
     }
@@ -935,6 +1022,8 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         if (clipChip != null) clipChip.setActive(false, privateField);
         clipboardOpen = false;
         emojiOpen = false;
+        hwPanelOpen = false;
+        pendingHwPanel = 0;
         candidatesExpanded = false;
         updatePanelVisibility();
         // Hiding the keyboard keeps the text being typed, as it is shown.
@@ -950,6 +1039,8 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         hidingInput = true;
         consumedKeys.clear();
         clearHardwareModifiers();
+        hwPanelOpen = false;
+        pendingHwPanel = 0;
         clearStatusIcon();
         cancelLive();
         cancelCloud();
@@ -991,6 +1082,8 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
             cancelCloud();
             if (ctx != 0) Native.reset(ctx);
             composing = false;
+            lastPreeditText = "";
+            lastPreeditAtEnd = true;
             InputConnection ic = getCurrentInputConnection();
             if (ic != null) ic.finishComposingText();
             showCandidates(new String[0], -1, false);
@@ -1041,9 +1134,12 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
     private void clearHardwareModifiers() {
         hwCtrlDown = false;
         hwSymDown = false;
+        hwSymUsedAsChord = false;
         hwRightShiftDown = false;
         hwLeftShiftDown = false;
         hwAltDown = false;
+        longPressKeyCode = 0;
+        longPressTriggered = false;
         stickyCtrl.reset();
         stickyAlt.reset();
         stickyShift.reset();
@@ -1106,6 +1202,9 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
     }
 
     private boolean onHardwareModifierDown(int keyCode, KeyEvent event) {
+        if (keyCode != KeyEvent.KEYCODE_SYM && hwSymDown) {
+            hwSymUsedAsChord = true;
+        }
         switch (keyCode) {
             case KeyEvent.KEYCODE_CTRL_LEFT:
             case KeyEvent.KEYCODE_CTRL_RIGHT:
@@ -1124,6 +1223,9 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
                 }
                 return !hwConfig.shortcuts.isEmpty();
             case KeyEvent.KEYCODE_SYM:
+                if (event.getRepeatCount() == 0) {
+                    hwSymUsedAsChord = false;
+                }
                 hwSymDown = true;
                 return hwConfig.consumesSymKey();
             case KeyEvent.KEYCODE_SHIFT_RIGHT:
@@ -1167,10 +1269,16 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
                 if (isStickyCtrlKey(keyCode)) stickyCtrl.onKeyUp();
                 recordHardwareKeyEvent(KeyEvent.keyCodeToString(keyCode).replace("KEYCODE_", "") + "↑");
                 break;
-            case KeyEvent.KEYCODE_SYM:
+            case KeyEvent.KEYCODE_SYM: {
+                boolean tap = hwSymDown && !hwSymUsedAsChord;
                 hwSymDown = false;
+                hwSymUsedAsChord = false;
                 recordHardwareKeyEvent("SYM↑");
+                if (tap && hwConfig.symTapAction != HardwareKeyConfig.SYM_TAP_NONE) {
+                    openHardwarePanel(hwConfig.symTapAction == HardwareKeyConfig.SYM_TAP_EMOJI);
+                }
                 break;
+            }
             case KeyEvent.KEYCODE_SHIFT_RIGHT:
                 hwRightShiftDown = false;
                 if (isStickyShiftKey(keyCode)) stickyShift.onKeyUp();
@@ -1194,6 +1302,115 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
 
     private boolean isConvertingNow() {
         return !english && composing && ctx != 0 && Native.converting(ctx);
+    }
+
+    private static boolean isLongPressLetter(int keyCode) {
+        return keyCode >= KeyEvent.KEYCODE_A && keyCode <= KeyEvent.KEYCODE_Z;
+    }
+
+    private static boolean hasTrailingAsciiLetter(String s) {
+        if (s == null || s.isEmpty()) return false;
+        char c = s.charAt(s.length() - 1);
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+    }
+
+    private boolean shouldHardwareAutoCap() {
+        EditorInfo ei = getCurrentInputEditorInfo();
+        InputConnection ic = getCurrentInputConnection();
+        if (ei == null || ic == null) return false;
+        if ((ei.inputType & EditorInfo.TYPE_MASK_CLASS) != EditorInfo.TYPE_CLASS_TEXT) return false;
+        int capFlags = ei.inputType & (EditorInfo.TYPE_TEXT_FLAG_CAP_SENTENCES
+                | EditorInfo.TYPE_TEXT_FLAG_CAP_WORDS
+                | EditorInfo.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+        return capFlags != 0 && ic.getCursorCapsMode(ei.inputType) != 0;
+    }
+
+    private boolean handleHardwareLongPress(int keyCode, KeyEvent event, boolean ctrl,
+                                            boolean alt, boolean shift, int meta) {
+        if (event.getRepeatCount() == 0) {
+            if (!ctrl && !alt && !shift && !event.isMetaPressed()
+                    && isLongPressLetter(keyCode)
+                    && hwConfig.effectiveLongPress(english) != HardwareKeyConfig.LONG_PRESS_OFF) {
+                longPressKeyCode = keyCode;
+                longPressTriggered = false;
+                longPressInEnglish = english;
+                longPressCanReplaceJp = !english && !isConvertingNow()
+                        && lastPreeditAtEnd && !hasTrailingAsciiLetter(lastPreeditText);
+            } else {
+                longPressKeyCode = 0;
+                longPressTriggered = false;
+            }
+            return false;
+        }
+        if (keyCode != longPressKeyCode || ctrl || alt || shift || event.isMetaPressed()
+                || longPressInEnglish != english) {
+            return false;
+        }
+        if (longPressTriggered) {
+            return true;
+        }
+        if (event.getRepeatCount() != 1) {
+            return false;
+        }
+        int lpMode = hwConfig.effectiveLongPress(english);
+        if (lpMode == HardwareKeyConfig.LONG_PRESS_OFF) {
+            return false;
+        }
+        int replacement;
+        if (lpMode == HardwareKeyConfig.LONG_PRESS_ALT) {
+            replacement = hardwareAltCharCode(event,
+                    meta | KeyEvent.META_ALT_ON | KeyEvent.META_ALT_LEFT_ON);
+        } else {
+            int ch = event.getUnicodeChar(meta | KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON);
+            replacement = (ch >= 0x20 && ch != 0x7F
+                    && (ch & android.view.KeyCharacterMap.COMBINING_ACCENT) == 0) ? ch : 0;
+        }
+        if (replacement == 0) {
+            return false;
+        }
+        if (english) {
+            InputConnection ic = getCurrentInputConnection();
+            if (ic == null) return false;
+            longPressTriggered = true;
+            String text = new String(Character.toChars(replacement));
+            CharSequence before = ic.getTextBeforeCursor(1, 0);
+            if (before == null || before.length() != 1 || !text.equals(before.toString())) {
+                ic.beginBatchEdit();
+                ic.deleteSurroundingText(1, 0);
+                ic.commitText(text, 1);
+                ic.endBatchEdit();
+            }
+            lastSpace = 0;
+            return true;
+        }
+        if (!longPressCanReplaceJp || !composing || isConvertingNow()) {
+            return false;
+        }
+        longPressTriggered = true;
+        handleHardwareEngineKey(Native.KEY_BACKSPACE);
+        int code = (lpMode == HardwareKeyConfig.LONG_PRESS_SHIFT
+                && replacement >= 'A' && replacement <= 'Z')
+                ? (replacement | Native.SHIFTED) : replacement;
+        if (!handleHardwareEngineKey(code)) {
+            InputConnection ic = getCurrentInputConnection();
+            if (ic != null) ic.commitText(new String(Character.toChars(replacement)), 1);
+        }
+        return true;
+    }
+
+    private boolean isSegmentResizeShiftActive(KeyEvent event, boolean ctrl) {
+        if (hwConfig.stickyModifiers && stickyShift.isActive()) return true;
+        int meta = event.getMetaState();
+        boolean leftShift = hwLeftShiftDown || (meta & KeyEvent.META_SHIFT_LEFT_ON) != 0;
+        boolean rightShift = hwRightShiftDown || (meta & KeyEvent.META_SHIFT_RIGHT_ON) != 0;
+        if (ctrl) {
+            return leftShift || rightShift || (meta & KeyEvent.META_SHIFT_ON) != 0;
+        }
+        if (leftShift && !hwConfig.hasPseudoCtrlFlag(HardwareKeyConfig.FLAG_LEFT_SHIFT)) return true;
+        if (rightShift && !hwConfig.hasPseudoCtrlFlag(HardwareKeyConfig.FLAG_RIGHT_SHIFT)) return true;
+        return (meta & KeyEvent.META_SHIFT_ON) != 0
+                && !hwConfig.hasPseudoCtrlFlag(HardwareKeyConfig.FLAG_LEFT_SHIFT)
+                && !hwConfig.hasPseudoCtrlFlag(HardwareKeyConfig.FLAG_RIGHT_SHIFT);
     }
 
     private boolean effectiveCtrl(KeyEvent event) {
@@ -1244,21 +1461,37 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
             }
             return super.onKeyDown(keyCode, event);
         }
+        if (hwSymDown) {
+            hwSymUsedAsChord = true;
+        }
+        if ((emojiOpen || clipboardOpen) && keyCode == KeyEvent.KEYCODE_ESCAPE) {
+            closeHardwarePanel();
+            consumedKeys.add(keyCode);
+            return true;
+        }
         boolean ctrl = effectiveCtrl(event);
         boolean alt = effectiveAlt(event);
         boolean shift = effectiveShift(event);
         int meta = effectiveMetaState(event, alt, shift);
 
         if (handleHardwareModeKey(keyCode, event, ctrl, alt, shift)) {
+            longPressKeyCode = 0;
+            longPressTriggered = false;
             recordHardwareKey(keyCode, event, "mode");
             consumeStickyModifiers();
             consumedKeys.add(keyCode);
             return true;
         }
         if (handleHardwareShortcut(keyCode, event, ctrl)) {
+            longPressKeyCode = 0;
+            longPressTriggered = false;
             recordHardwareKey(keyCode, event, "shortcut");
             consumeStickyModifiers();
             consumedKeys.add(keyCode);
+            return true;
+        }
+        if (handleHardwareLongPress(keyCode, event, ctrl, alt, shift, meta)) {
+            recordHardwareKey(keyCode, event, "long");
             return true;
         }
         recordHardwareKey(keyCode, event, english ? "en" : "jp");
@@ -1269,11 +1502,52 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
                         && (ch & android.view.KeyCharacterMap.COMBINING_ACCENT) == 0) {
                     InputConnection ic = getCurrentInputConnection();
                     if (ic != null) ic.commitText(new String(Character.toChars(ch)), 1);
+                    lastSpace = 0;
                     consumeStickyModifiers();
                     consumedKeys.add(keyCode);
                     return true;
                 }
             }
+            if (!ctrl && !alt && !shift && !event.isMetaPressed()) {
+                if (keyCode == KeyEvent.KEYCODE_SPACE && hwConfig.enDoubleSpacePeriod
+                        && !fieldEnglish && event.getRepeatCount() == 0) {
+                    InputConnection ic = getCurrentInputConnection();
+                    if (ic != null) {
+                        long now = android.os.SystemClock.uptimeMillis();
+                        CharSequence before = now - lastSpace < 700
+                                ? ic.getTextBeforeCursor(2, 0) : null;
+                        if (before != null && before.length() == 2 && before.charAt(1) == ' '
+                                && Character.isLetterOrDigit(before.charAt(0))) {
+                            ic.beginBatchEdit();
+                            ic.deleteSurroundingText(1, 0);
+                            ic.commitText(". ", 1);
+                            ic.endBatchEdit();
+                            lastSpace = 0;
+                        } else {
+                            ic.commitText(" ", 1);
+                            lastSpace = now;
+                        }
+                        consumeStickyModifiers();
+                        consumedKeys.add(keyCode);
+                        return true;
+                    }
+                }
+                if (hwConfig.enAutoCap && !fieldEnglish && event.getRepeatCount() == 0
+                        && isLongPressLetter(keyCode) && shouldHardwareAutoCap()) {
+                    int ch = event.getUnicodeChar(meta | KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON);
+                    if (ch >= 'A' && ch <= 'Z') {
+                        InputConnection ic = getCurrentInputConnection();
+                        if (ic != null) {
+                            ic.commitText(new String(Character.toChars(ch)), 1);
+                            lastSpace = 0;
+                            consumeStickyModifiers();
+                            consumedKeys.add(keyCode);
+                            return true;
+                        }
+                    }
+                }
+            }
+            if (keyCode != KeyEvent.KEYCODE_SPACE) lastSpace = 0;
             if (keyCode == KeyEvent.KEYCODE_ESCAPE) {
                 stickyCtrl.reset();
                 stickyAlt.reset();
@@ -1344,6 +1618,10 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
 
     @Override
     public boolean onKeyUp(int keyCode, KeyEvent event) {
+        if (keyCode == longPressKeyCode) {
+            longPressKeyCode = 0;
+            longPressTriggered = false;
+        }
         onHardwareModifierUp(keyCode);
         if (consumedKeys.remove(keyCode)) return true;
         return super.onKeyUp(keyCode, event);
@@ -1410,7 +1688,7 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         if (event.getRepeatCount() > 0 && !HardwareKeyConfig.isRepeatableAction(action)) {
             return true;
         }
-        return executeHardwareAction(action);
+        return executeHardwareAction(action, isSegmentResizeShiftActive(event, ctrl));
     }
 
     private void recordHardwareKeyEvent(String entry) {
@@ -1427,7 +1705,7 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
                 + "," + route + ")");
     }
 
-    private boolean executeHardwareAction(int action) {
+    private boolean executeHardwareAction(int action, boolean segmentShift) {
         InputConnection ic = getCurrentInputConnection();
         switch (action) {
             case HardwareKeyConfig.ACTION_UP:
@@ -1439,15 +1717,25 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
                 sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_DOWN);
                 return true;
             case HardwareKeyConfig.ACTION_LEFT:
-                if (!english && composing) return handleHardwareEngineKey(Native.KEY_LEFT);
+                if (!english && composing) {
+                    return handleHardwareEngineKey(segmentShift && isConvertingNow()
+                            ? Native.KEY_SHRINK_SEGMENT : Native.KEY_LEFT);
+                }
                 if (ic != null) moveCaret(ic, false);
                 else sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_LEFT);
                 return true;
             case HardwareKeyConfig.ACTION_RIGHT:
-                if (!english && composing) return handleHardwareEngineKey(Native.KEY_RIGHT);
+                if (!english && composing) {
+                    return handleHardwareEngineKey(segmentShift && isConvertingNow()
+                            ? Native.KEY_EXTEND_SEGMENT : Native.KEY_RIGHT);
+                }
                 if (ic != null) moveCaret(ic, true);
                 else sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_RIGHT);
                 return true;
+            case HardwareKeyConfig.ACTION_SHRINK_SEGMENT:
+                return !english && composing && handleHardwareEngineKey(Native.KEY_SHRINK_SEGMENT);
+            case HardwareKeyConfig.ACTION_EXTEND_SEGMENT:
+                return !english && composing && handleHardwareEngineKey(Native.KEY_EXTEND_SEGMENT);
             case HardwareKeyConfig.ACTION_HOME:
                 if (!english && composing) return handleHardwareEngineKey(Native.KEY_HOME);
                 sendDownUpKeyEvents(KeyEvent.KEYCODE_MOVE_HOME);
@@ -1488,6 +1776,12 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
                 return !english && composing && handleHardwareEngineKey(Native.KEY_TO_FULL_ASCII);
             case HardwareKeyConfig.ACTION_TO_HALF_ASCII:
                 return !english && composing && handleHardwareEngineKey(Native.KEY_TO_HALF_ASCII);
+            case HardwareKeyConfig.ACTION_OPEN_EMOJI:
+                openHardwarePanel(true);
+                return true;
+            case HardwareKeyConfig.ACTION_OPEN_CLIPBOARD:
+                openHardwarePanel(false);
+                return true;
             case HardwareKeyConfig.ACTION_BACKSPACE:
                 if (!english && composing) return handleHardwareEngineKey(Native.KEY_BACKSPACE);
                 sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
@@ -1667,6 +1961,7 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         clipboardOpen = false;
         emojiOpen = false;
         updatePanelVisibility();
+        closeHardwarePanelIfNeeded();
     }
 
     private void pasteSystemClipboard() {
@@ -1969,6 +2264,8 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
             }
         }
         composingLength = st.preedit.length();
+        lastPreeditText = st.preedit;
+        lastPreeditAtEnd = st.caret == composingLength;
         if (composing) {
             long state = ((long) composingLength << 32)
                     | Math.max(0, Math.min(st.caret, composingLength));
@@ -2353,6 +2650,13 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
             // Android's IME insets controller shows its surface even with no
             // soft keys. With a hardware keyboard the window may already be up
             // and empty (onShowInputRequested): show them in it.
+            if (emojiOpen || clipboardOpen || hwPanelOpen) {
+                emojiOpen = false;
+                clipboardOpen = false;
+                hwPanelOpen = false;
+                pendingHwPanel = 0;
+                updatePanelVisibility();
+            }
             hardwareCandidates = true;
             setInputLayout();
             requestCursorPosition();

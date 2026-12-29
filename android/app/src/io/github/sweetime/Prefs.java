@@ -63,6 +63,16 @@ final class Prefs {
     static final String HW_SHORTCUT_PRESET = "hw_shortcut_preset";
     /** Serialized custom shortcut bindings ("keyCode=actionId;..."). */
     static final String HW_SHORTCUT_MAP = "hw_shortcut_map";
+    /** Hardware key long-press behavior (0=off, 1=auto EN shift/JP alt, 2=alt, 3=shift). */
+    static final String HW_LONG_PRESS_MODE = "hw_long_press_mode";
+    /** Action when Sym is tapped without chorded keys (0=none, 1=emoji, 2=clipboard). */
+    static final String HW_SYM_TAP_ACTION = "hw_sym_tap_action";
+    /** Candidate UI style for hardware keyboard (0=floating list, 1=bottom single-row bar). */
+    static final String HW_CANDIDATE_STYLE = "hw_candidate_style";
+    /** Convert double space to ". " in English mode on a hardware keyboard. */
+    static final String HW_EN_DOUBLE_SPACE_PERIOD = "hw_en_double_space_period";
+    /** Auto-capitalize sentence starts in English mode on a hardware keyboard. */
+    static final String HW_EN_AUTO_CAP = "hw_en_auto_cap";
 
     private Prefs() {}
 

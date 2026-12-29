@@ -94,12 +94,51 @@ final class HardwareKeyConfig {
     static final int ACTION_TO_HALF_KATAKANA = 21;
     static final int ACTION_TO_FULL_ASCII = 22;
     static final int ACTION_TO_HALF_ASCII = 23;
+    static final int ACTION_SHRINK_SEGMENT = 24;
+    static final int ACTION_EXTEND_SEGMENT = 25;
+    static final int ACTION_OPEN_EMOJI = 26;
+    static final int ACTION_OPEN_CLIPBOARD = 27;
+
+    // Long-press key modes.
+    static final int LONG_PRESS_OFF = 0;
+    static final int LONG_PRESS_AUTO = 1;
+    static final int LONG_PRESS_ALT = 2;
+    static final int LONG_PRESS_SHIFT = 3;
+
+    static final String[] LONG_PRESS_LABELS = {
+        "オフ",
+        "自動（英語は大文字・日本語はAlt記号）",
+        "常に Alt 記号・数字を入力",
+        "常に大文字（Shift）を入力",
+    };
+
+    // Sym single-tap actions.
+    static final int SYM_TAP_NONE = 0;
+    static final int SYM_TAP_EMOJI = 1;
+    static final int SYM_TAP_CLIPBOARD = 2;
+
+    static final String[] SYM_TAP_LABELS = {
+        "なし",
+        "絵文字パネルを開く",
+        "クリップボード履歴を開く",
+    };
+
+    // Hardware candidate display styles.
+    static final int CANDIDATE_FLOATING = 0;
+    static final int CANDIDATE_BOTTOM_BAR = 1;
+
+    static final String[] CANDIDATE_STYLE_LABELS = {
+        "カーソル追従（縦リスト・標準）",
+        "画面下部に横1行バー（コンパクト）",
+    };
 
     static final int[] ASSIGNABLE_ACTIONS = {
         ACTION_UP,
         ACTION_DOWN,
         ACTION_LEFT,
         ACTION_RIGHT,
+        ACTION_SHRINK_SEGMENT,
+        ACTION_EXTEND_SEGMENT,
         ACTION_SELECT_ALL_OR_HOME,
         ACTION_SELECT_ALL,
         ACTION_HOME,
@@ -114,6 +153,8 @@ final class HardwareKeyConfig {
         ACTION_TO_HALF_KATAKANA,
         ACTION_TO_FULL_ASCII,
         ACTION_TO_HALF_ASCII,
+        ACTION_OPEN_EMOJI,
+        ACTION_OPEN_CLIPBOARD,
         ACTION_BACKSPACE,
         ACTION_DELETE,
         ACTION_ENTER,
@@ -216,10 +257,25 @@ final class HardwareKeyConfig {
     final int pseudoCtrlMask;
     final int preset;
     final Map<Integer, Integer> shortcuts;
+    final int longPressMode;
+    final int symTapAction;
+    final int candidateStyle;
+    final boolean enDoubleSpacePeriod;
+    final boolean enAutoCap;
 
     HardwareKeyConfig(boolean altKeepComposing, boolean stickyModifiers, boolean statusIcon,
                       boolean altSpaceToggle, boolean shiftSpaceToggle,
                       int pseudoCtrlMask, int preset, Map<Integer, Integer> shortcuts) {
+        this(altKeepComposing, stickyModifiers, statusIcon, altSpaceToggle, shiftSpaceToggle,
+                pseudoCtrlMask, preset, shortcuts, LONG_PRESS_AUTO, SYM_TAP_EMOJI,
+                CANDIDATE_FLOATING, true, true);
+    }
+
+    HardwareKeyConfig(boolean altKeepComposing, boolean stickyModifiers, boolean statusIcon,
+                      boolean altSpaceToggle, boolean shiftSpaceToggle,
+                      int pseudoCtrlMask, int preset, Map<Integer, Integer> shortcuts,
+                      int longPressMode, int symTapAction, int candidateStyle,
+                      boolean enDoubleSpacePeriod, boolean enAutoCap) {
         this.altKeepComposing = altKeepComposing;
         this.stickyModifiers = stickyModifiers;
         this.statusIcon = statusIcon;
@@ -228,11 +284,17 @@ final class HardwareKeyConfig {
         this.pseudoCtrlMask = sanitizePseudoCtrlMask(pseudoCtrlMask);
         this.preset = clampPreset(preset);
         this.shortcuts = Collections.unmodifiableMap(new LinkedHashMap<>(shortcuts));
+        this.longPressMode = clampLongPressMode(longPressMode);
+        this.symTapAction = clampSymTapAction(symTapAction);
+        this.candidateStyle = clampCandidateStyle(candidateStyle);
+        this.enDoubleSpacePeriod = enDoubleSpacePeriod;
+        this.enAutoCap = enAutoCap;
     }
 
     static HardwareKeyConfig defaults() {
         return new HardwareKeyConfig(true, true, true, true, true,
-                DEFAULT_PSEUDO_CTRL_MASK, PRESET_AQUAMOZC, presetMap(PRESET_AQUAMOZC));
+                DEFAULT_PSEUDO_CTRL_MASK, PRESET_AQUAMOZC, presetMap(PRESET_AQUAMOZC),
+                LONG_PRESS_AUTO, SYM_TAP_EMOJI, CANDIDATE_FLOATING, true, true);
     }
 
     static HardwareKeyConfig load(Context context) {
@@ -258,7 +320,39 @@ final class HardwareKeyConfig {
         } else {
             map = presetMap(preset);
         }
-        return new HardwareKeyConfig(altKeep, sticky, icon, altSpace, shiftSpace, mask, preset, map);
+        int longPress = clampLongPressMode(prefs.getInt(Prefs.HW_LONG_PRESS_MODE, LONG_PRESS_AUTO));
+        int symTap = clampSymTapAction(prefs.getInt(Prefs.HW_SYM_TAP_ACTION, SYM_TAP_EMOJI));
+        int candStyle = clampCandidateStyle(prefs.getInt(Prefs.HW_CANDIDATE_STYLE, CANDIDATE_FLOATING));
+        boolean doubleSpace = prefs.getBoolean(Prefs.HW_EN_DOUBLE_SPACE_PERIOD, true);
+        boolean autoCap = prefs.getBoolean(Prefs.HW_EN_AUTO_CAP, true);
+        return new HardwareKeyConfig(altKeep, sticky, icon, altSpace, shiftSpace, mask, preset, map,
+                longPress, symTap, candStyle, doubleSpace, autoCap);
+    }
+
+    static int clampLongPressMode(int mode) {
+        return mode >= 0 && mode < LONG_PRESS_LABELS.length ? mode : LONG_PRESS_AUTO;
+    }
+
+    static int clampSymTapAction(int action) {
+        return action >= 0 && action < SYM_TAP_LABELS.length ? action : SYM_TAP_EMOJI;
+    }
+
+    static int clampCandidateStyle(int style) {
+        return style >= 0 && style < CANDIDATE_STYLE_LABELS.length ? style : CANDIDATE_FLOATING;
+    }
+
+    /** Returns LONG_PRESS_ALT, LONG_PRESS_SHIFT, or LONG_PRESS_OFF for the active input mode. */
+    int effectiveLongPress(boolean english) {
+        switch (longPressMode) {
+            case LONG_PRESS_AUTO:
+                return english ? LONG_PRESS_SHIFT : LONG_PRESS_ALT;
+            case LONG_PRESS_ALT:
+                return LONG_PRESS_ALT;
+            case LONG_PRESS_SHIFT:
+                return LONG_PRESS_SHIFT;
+            default:
+                return LONG_PRESS_OFF;
+        }
     }
 
     static int migrateLegacyPseudoCtrl(int legacyMode) {
@@ -422,7 +516,7 @@ final class HardwareKeyConfig {
     }
 
     static boolean isValidAction(int action) {
-        return action >= ACTION_NONE && action <= ACTION_TO_HALF_ASCII;
+        return action >= ACTION_NONE && action <= ACTION_OPEN_CLIPBOARD;
     }
 
     /** Whether repeated key-down events should keep firing for this action. */
@@ -432,6 +526,8 @@ final class HardwareKeyConfig {
             case ACTION_DOWN:
             case ACTION_LEFT:
             case ACTION_RIGHT:
+            case ACTION_SHRINK_SEGMENT:
+            case ACTION_EXTEND_SEGMENT:
             case ACTION_HOME:
             case ACTION_END:
             case ACTION_BACKSPACE:
@@ -466,7 +562,8 @@ final class HardwareKeyConfig {
 
     /** Whether KEYCODE_SYM should be consumed directly to suppress Android's symbol picker. */
     boolean consumesSymKey() {
-        return hasPseudoCtrlFlag(FLAG_SYM) && !shortcuts.isEmpty();
+        return symTapAction != SYM_TAP_NONE
+                || (hasPseudoCtrlFlag(FLAG_SYM) && !shortcuts.isEmpty());
     }
 
     /**
@@ -556,6 +653,8 @@ final class HardwareKeyConfig {
             case ACTION_DOWN: return "下矢印（↓ / 次候補）";
             case ACTION_LEFT: return "左矢印（← / 文節左）";
             case ACTION_RIGHT: return "右矢印（→ / 文節右）";
+            case ACTION_SHRINK_SEGMENT: return "文節を縮める（Shift + ←）";
+            case ACTION_EXTEND_SEGMENT: return "文節を伸ばす（Shift + →）";
             case ACTION_HOME: return "行頭へ移動（Home）";
             case ACTION_END: return "行末へ移動（End）";
             case ACTION_SELECT_ALL_OR_HOME: return "全選択（変換中は行頭）";
@@ -570,6 +669,8 @@ final class HardwareKeyConfig {
             case ACTION_TO_HALF_KATAKANA: return "半角カタカナ変換（F8）";
             case ACTION_TO_FULL_ASCII: return "全角英数変換（F9）";
             case ACTION_TO_HALF_ASCII: return "半角英数変換（F10）";
+            case ACTION_OPEN_EMOJI: return "絵文字パネルを開く";
+            case ACTION_OPEN_CLIPBOARD: return "クリップボード履歴を開く";
             case ACTION_BACKSPACE: return "Backspace";
             case ACTION_DELETE: return "Delete";
             case ACTION_ENTER: return "Enter";
