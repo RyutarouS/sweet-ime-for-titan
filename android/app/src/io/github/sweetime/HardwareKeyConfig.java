@@ -10,29 +10,49 @@ import java.util.Map;
 
 /**
  * Hardware keyboard configuration for physical QWERTY devices such as the
- * Unihertz Titan series: Alt symbol composition retention, Japanese/English
- * toggle chords, pseudo-Ctrl modifier selection, and customizable shortcut
- * presets.
+ * Unihertz Titan series: Alt symbol composition retention, sticky one-shot /
+ * lock Shift and Alt modifiers, status bar indicator, Japanese/English toggle
+ * chords, flexible pseudo-Ctrl key selection (up to 2 keys), and customizable
+ * shortcut presets including F6-F10 transliteration actions.
  */
 final class HardwareKeyConfig {
-    // Pseudo-Ctrl modifier modes.
-    static final int MOD_SYM_OR_RIGHT_SHIFT = 0;
-    static final int MOD_SYM = 1;
-    static final int MOD_RIGHT_SHIFT = 2;
-    static final int MOD_LEFT_SHIFT = 3;
-    static final int MOD_ANY_SHIFT = 4;
-    static final int MOD_ALT = 5;
-    static final int MOD_NONE = 6;
+    // Individual selectable pseudo-Ctrl modifier flags (up to MAX_PSEUDO_CTRL_KEYS).
+    static final int FLAG_SYM = 1 << 0;
+    static final int FLAG_RIGHT_SHIFT = 1 << 1;
+    static final int FLAG_LEFT_SHIFT = 1 << 2;
+    static final int FLAG_ALT = 1 << 3;
+    static final int MAX_PSEUDO_CTRL_KEYS = 2;
+    static final int DEFAULT_PSEUDO_CTRL_MASK = FLAG_SYM | FLAG_RIGHT_SHIFT;
 
-    static final String[] MOD_LABELS = {
-        "Sym / 右Shift（両方）",
-        "Sym キーのみ",
-        "右Shift キーのみ",
-        "左Shift キーのみ",
-        "Shift キー（左右）",
-        "Alt キー",
-        "物理Ctrlキーのみ（擬似Ctrlなし）",
+    static final int[] SELECTABLE_MOD_FLAGS = {
+        FLAG_SYM,
+        FLAG_RIGHT_SHIFT,
+        FLAG_LEFT_SHIFT,
+        FLAG_ALT,
     };
+
+    static final String[] SELECTABLE_MOD_LABELS = {
+        "Sym キー",
+        "右Shift キー",
+        "左Shift キー",
+        "Alt キー",
+    };
+
+    static final String[] SELECTABLE_MOD_SHORT = {
+        "Sym",
+        "右Shift",
+        "左Shift",
+        "Alt",
+    };
+
+    // Legacy single-choice indices kept for seamless migration from earlier builds.
+    static final int LEGACY_MOD_SYM_OR_RIGHT_SHIFT = 0;
+    static final int LEGACY_MOD_SYM = 1;
+    static final int LEGACY_MOD_RIGHT_SHIFT = 2;
+    static final int LEGACY_MOD_LEFT_SHIFT = 3;
+    static final int LEGACY_MOD_ANY_SHIFT = 4;
+    static final int LEGACY_MOD_ALT = 5;
+    static final int LEGACY_MOD_NONE = 6;
 
     // Shortcut presets.
     static final int PRESET_AQUAMOZC = 0;
@@ -69,6 +89,11 @@ final class HardwareKeyConfig {
     static final int ACTION_ENTER = 16;
     static final int ACTION_ESCAPE = 17;
     static final int ACTION_TOGGLE_MODE = 18;
+    static final int ACTION_TO_HIRAGANA = 19;
+    static final int ACTION_TO_KATAKANA = 20;
+    static final int ACTION_TO_HALF_KATAKANA = 21;
+    static final int ACTION_TO_FULL_ASCII = 22;
+    static final int ACTION_TO_HALF_ASCII = 23;
 
     static final int[] ASSIGNABLE_ACTIONS = {
         ACTION_UP,
@@ -84,6 +109,11 @@ final class HardwareKeyConfig {
         ACTION_PASTE,
         ACTION_UNDO,
         ACTION_REDO,
+        ACTION_TO_HIRAGANA,
+        ACTION_TO_KATAKANA,
+        ACTION_TO_HALF_KATAKANA,
+        ACTION_TO_FULL_ASCII,
+        ACTION_TO_HALF_ASCII,
         ACTION_BACKSPACE,
         ACTION_DELETE,
         ACTION_ENTER,
@@ -107,34 +137,120 @@ final class HardwareKeyConfig {
         KeyEvent.KEYCODE_SLASH, KeyEvent.KEYCODE_MINUS, KeyEvent.KEYCODE_SEMICOLON,
     };
 
+    /**
+     * AquaMozc-style sticky modifier state machine for Shift or Alt:
+     * hold for chorded typing, single tap for one-shot (next key only),
+     * double tap for lock (stays active until tapped again).
+     */
+    static final class StickyModifier {
+        static final int OFF = 0;
+        static final int ONESHOT = 1;
+        static final int LOCKED = 2;
+
+        private int state = OFF;
+        private boolean held;
+        private boolean usedWhileHeld;
+        private boolean unlockedOnDown;
+
+        void onKeyDown(int repeatCount) {
+            if (repeatCount > 0) return;
+            held = true;
+            usedWhileHeld = false;
+            unlockedOnDown = false;
+            if (state == OFF) {
+                state = ONESHOT;
+            } else if (state == ONESHOT) {
+                state = LOCKED;
+            } else {
+                state = OFF;
+                unlockedOnDown = true;
+            }
+        }
+
+        void onKeyUp() {
+            held = false;
+            if (state == ONESHOT && usedWhileHeld) {
+                state = OFF;
+            }
+            usedWhileHeld = false;
+            unlockedOnDown = false;
+        }
+
+        boolean isActive() {
+            return held ? !unlockedOnDown : (state != OFF);
+        }
+
+        boolean isHeld() {
+            return held;
+        }
+
+        /** Indicator level for the status bar: 0=OFF, 1=ONESHOT/held, 2=LOCKED. */
+        int indicatorState() {
+            if (state == LOCKED) return LOCKED;
+            if (state == ONESHOT || (held && !unlockedOnDown)) return ONESHOT;
+            return OFF;
+        }
+
+        /** Called when any non-modifier key is pressed while handling input. */
+        void onNonModifierKey() {
+            if (held) {
+                usedWhileHeld = true;
+            } else if (state == ONESHOT) {
+                state = OFF;
+            }
+        }
+
+        void reset() {
+            state = OFF;
+            held = false;
+            usedWhileHeld = false;
+            unlockedOnDown = false;
+        }
+    }
+
     final boolean altKeepComposing;
+    final boolean stickyModifiers;
+    final boolean statusIcon;
     final boolean altSpaceToggle;
     final boolean shiftSpaceToggle;
-    final int pseudoCtrlMode;
+    final int pseudoCtrlMask;
     final int preset;
     final Map<Integer, Integer> shortcuts;
 
-    HardwareKeyConfig(boolean altKeepComposing, boolean altSpaceToggle, boolean shiftSpaceToggle,
-                      int pseudoCtrlMode, int preset, Map<Integer, Integer> shortcuts) {
+    HardwareKeyConfig(boolean altKeepComposing, boolean stickyModifiers, boolean statusIcon,
+                      boolean altSpaceToggle, boolean shiftSpaceToggle,
+                      int pseudoCtrlMask, int preset, Map<Integer, Integer> shortcuts) {
         this.altKeepComposing = altKeepComposing;
+        this.stickyModifiers = stickyModifiers;
+        this.statusIcon = statusIcon;
         this.altSpaceToggle = altSpaceToggle;
         this.shiftSpaceToggle = shiftSpaceToggle;
-        this.pseudoCtrlMode = clampMod(pseudoCtrlMode);
+        this.pseudoCtrlMask = sanitizePseudoCtrlMask(pseudoCtrlMask);
         this.preset = clampPreset(preset);
         this.shortcuts = Collections.unmodifiableMap(new LinkedHashMap<>(shortcuts));
     }
 
     static HardwareKeyConfig defaults() {
-        return new HardwareKeyConfig(true, true, true,
-                MOD_SYM_OR_RIGHT_SHIFT, PRESET_AQUAMOZC, presetMap(PRESET_AQUAMOZC));
+        return new HardwareKeyConfig(true, true, true, true, true,
+                DEFAULT_PSEUDO_CTRL_MASK, PRESET_AQUAMOZC, presetMap(PRESET_AQUAMOZC));
     }
 
     static HardwareKeyConfig load(Context context) {
-        boolean altKeep = Prefs.flag(context, Prefs.HW_ALT_KEEP_COMPOSING, true);
-        boolean altSpace = Prefs.flag(context, Prefs.HW_ALT_SPACE_TOGGLE, true);
-        boolean shiftSpace = Prefs.flag(context, Prefs.HW_SHIFT_SPACE_TOGGLE, true);
-        int mod = clampMod(Prefs.number(context, Prefs.HW_PSEUDO_CTRL, MOD_SYM_OR_RIGHT_SHIFT));
-        int preset = clampPreset(Prefs.number(context, Prefs.HW_SHORTCUT_PRESET, PRESET_AQUAMOZC));
+        SharedPreferences prefs = Prefs.keyboard(context);
+        boolean altKeep = prefs.getBoolean(Prefs.HW_ALT_KEEP_COMPOSING, true);
+        boolean sticky = prefs.getBoolean(Prefs.HW_STICKY_MODIFIERS, true);
+        boolean icon = prefs.getBoolean(Prefs.HW_STATUS_ICON, true);
+        boolean altSpace = prefs.getBoolean(Prefs.HW_ALT_SPACE_TOGGLE, true);
+        boolean shiftSpace = prefs.getBoolean(Prefs.HW_SHIFT_SPACE_TOGGLE, true);
+        int mask;
+        if (prefs.contains(Prefs.HW_PSEUDO_CTRL_MASK)) {
+            mask = sanitizePseudoCtrlMask(prefs.getInt(Prefs.HW_PSEUDO_CTRL_MASK, DEFAULT_PSEUDO_CTRL_MASK));
+        } else if (prefs.contains(Prefs.HW_PSEUDO_CTRL)) {
+            mask = migrateLegacyPseudoCtrl(prefs.getInt(Prefs.HW_PSEUDO_CTRL, LEGACY_MOD_SYM_OR_RIGHT_SHIFT));
+        } else {
+            mask = DEFAULT_PSEUDO_CTRL_MASK;
+        }
+        int preset = clampPreset(prefs.getInt(Prefs.HW_SHORTCUT_PRESET, PRESET_AQUAMOZC));
         Map<Integer, Integer> map;
         if (preset == PRESET_CUSTOM) {
             String raw = Prefs.text(context, Prefs.HW_SHORTCUT_MAP, "");
@@ -142,7 +258,42 @@ final class HardwareKeyConfig {
         } else {
             map = presetMap(preset);
         }
-        return new HardwareKeyConfig(altKeep, altSpace, shiftSpace, mod, preset, map);
+        return new HardwareKeyConfig(altKeep, sticky, icon, altSpace, shiftSpace, mask, preset, map);
+    }
+
+    static int migrateLegacyPseudoCtrl(int legacyMode) {
+        switch (legacyMode) {
+            case LEGACY_MOD_SYM: return FLAG_SYM;
+            case LEGACY_MOD_RIGHT_SHIFT: return FLAG_RIGHT_SHIFT;
+            case LEGACY_MOD_LEFT_SHIFT: return FLAG_LEFT_SHIFT;
+            case LEGACY_MOD_ANY_SHIFT: return FLAG_LEFT_SHIFT | FLAG_RIGHT_SHIFT;
+            case LEGACY_MOD_ALT: return FLAG_ALT;
+            case LEGACY_MOD_NONE: return 0;
+            case LEGACY_MOD_SYM_OR_RIGHT_SHIFT:
+            default: return DEFAULT_PSEUDO_CTRL_MASK;
+        }
+    }
+
+    static int sanitizePseudoCtrlMask(int mask) {
+        int result = 0;
+        int count = 0;
+        for (int flag : SELECTABLE_MOD_FLAGS) {
+            if ((mask & flag) != 0 && count < MAX_PSEUDO_CTRL_KEYS) {
+                result |= flag;
+                count++;
+            }
+        }
+        return result;
+    }
+
+    static int countSelectedPseudoCtrl(int mask) {
+        return Integer.bitCount(sanitizePseudoCtrlMask(mask));
+    }
+
+    static void savePseudoCtrlMask(Context context, int mask) {
+        Prefs.keyboard(context).edit()
+                .putInt(Prefs.HW_PSEUDO_CTRL_MASK, sanitizePseudoCtrlMask(mask))
+                .apply();
     }
 
     static void savePreset(Context context, int preset) {
@@ -166,10 +317,6 @@ final class HardwareKeyConfig {
                 .apply();
     }
 
-    static int clampMod(int mode) {
-        return mode >= 0 && mode < MOD_LABELS.length ? mode : MOD_SYM_OR_RIGHT_SHIFT;
-    }
-
     static int clampPreset(int preset) {
         return preset >= 0 && preset < PRESET_LABELS.length ? preset : PRESET_AQUAMOZC;
     }
@@ -179,7 +326,7 @@ final class HardwareKeyConfig {
         LinkedHashMap<Integer, Integer> map = new LinkedHashMap<>();
         switch (preset) {
             case PRESET_AQUAMOZC:
-                // Dual-hand arrow cluster (ESDX + IJKL) and standard edit keys.
+                // Dual-hand arrow cluster (ESDX + IJKL), standard edit keys, and F6-F10.
                 map.put(KeyEvent.KEYCODE_E, ACTION_UP);
                 map.put(KeyEvent.KEYCODE_I, ACTION_UP);
                 map.put(KeyEvent.KEYCODE_X, ACTION_DOWN);
@@ -192,8 +339,14 @@ final class HardwareKeyConfig {
                 map.put(KeyEvent.KEYCODE_C, ACTION_COPY);
                 map.put(KeyEvent.KEYCODE_V, ACTION_PASTE);
                 map.put(KeyEvent.KEYCODE_Z, ACTION_UNDO);
+                map.put(KeyEvent.KEYCODE_U, ACTION_TO_HIRAGANA);
+                map.put(KeyEvent.KEYCODE_Y, ACTION_TO_KATAKANA);
+                map.put(KeyEvent.KEYCODE_O, ACTION_TO_HALF_KATAKANA);
+                map.put(KeyEvent.KEYCODE_P, ACTION_TO_FULL_ASCII);
+                map.put(KeyEvent.KEYCODE_T, ACTION_TO_HALF_ASCII);
                 break;
             case PRESET_VIM:
+                // HJKL navigation + standard edit + Windows/Mozc-aligned F6-F10 (Y/I/O/P/T).
                 map.put(KeyEvent.KEYCODE_H, ACTION_LEFT);
                 map.put(KeyEvent.KEYCODE_J, ACTION_DOWN);
                 map.put(KeyEvent.KEYCODE_K, ACTION_UP);
@@ -206,6 +359,11 @@ final class HardwareKeyConfig {
                 map.put(KeyEvent.KEYCODE_X, ACTION_CUT);
                 map.put(KeyEvent.KEYCODE_Z, ACTION_UNDO);
                 map.put(KeyEvent.KEYCODE_U, ACTION_UNDO);
+                map.put(KeyEvent.KEYCODE_Y, ACTION_TO_HIRAGANA);
+                map.put(KeyEvent.KEYCODE_I, ACTION_TO_KATAKANA);
+                map.put(KeyEvent.KEYCODE_O, ACTION_TO_HALF_KATAKANA);
+                map.put(KeyEvent.KEYCODE_P, ACTION_TO_FULL_ASCII);
+                map.put(KeyEvent.KEYCODE_T, ACTION_TO_HALF_ASCII);
                 break;
             case PRESET_EMACS:
                 map.put(KeyEvent.KEYCODE_P, ACTION_UP);
@@ -219,6 +377,11 @@ final class HardwareKeyConfig {
                 map.put(KeyEvent.KEYCODE_C, ACTION_COPY);
                 map.put(KeyEvent.KEYCODE_V, ACTION_PASTE);
                 map.put(KeyEvent.KEYCODE_Z, ACTION_UNDO);
+                map.put(KeyEvent.KEYCODE_U, ACTION_TO_HIRAGANA);
+                map.put(KeyEvent.KEYCODE_I, ACTION_TO_KATAKANA);
+                map.put(KeyEvent.KEYCODE_O, ACTION_TO_HALF_KATAKANA);
+                map.put(KeyEvent.KEYCODE_L, ACTION_TO_FULL_ASCII);
+                map.put(KeyEvent.KEYCODE_T, ACTION_TO_HALF_ASCII);
                 break;
             case PRESET_OFF:
             default:
@@ -259,7 +422,7 @@ final class HardwareKeyConfig {
     }
 
     static boolean isValidAction(int action) {
-        return action >= ACTION_NONE && action <= ACTION_TOGGLE_MODE;
+        return action >= ACTION_NONE && action <= ACTION_TO_HALF_ASCII;
     }
 
     /** Whether repeated key-down events should keep firing for this action. */
@@ -279,17 +442,36 @@ final class HardwareKeyConfig {
         }
     }
 
+    boolean hasPseudoCtrlFlag(int flag) {
+        return (pseudoCtrlMask & flag) != 0;
+    }
+
+    /** Whether a modifier keyCode is currently assigned as a pseudo-Ctrl key. */
+    boolean isPseudoCtrlKey(int keyCode) {
+        if (shortcuts.isEmpty()) return false;
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_SYM:
+                return hasPseudoCtrlFlag(FLAG_SYM);
+            case KeyEvent.KEYCODE_SHIFT_RIGHT:
+                return hasPseudoCtrlFlag(FLAG_RIGHT_SHIFT);
+            case KeyEvent.KEYCODE_SHIFT_LEFT:
+                return hasPseudoCtrlFlag(FLAG_LEFT_SHIFT);
+            case KeyEvent.KEYCODE_ALT_LEFT:
+            case KeyEvent.KEYCODE_ALT_RIGHT:
+                return hasPseudoCtrlFlag(FLAG_ALT);
+            default:
+                return false;
+        }
+    }
+
     /** Whether KEYCODE_SYM should be consumed directly to suppress Android's symbol picker. */
     boolean consumesSymKey() {
-        return (pseudoCtrlMode == MOD_SYM || pseudoCtrlMode == MOD_SYM_OR_RIGHT_SHIFT)
-                && !shortcuts.isEmpty();
+        return hasPseudoCtrlFlag(FLAG_SYM) && !shortcuts.isEmpty();
     }
 
     /**
-     * Returns whether either the physical Ctrl key (without Alt/Meta) or the
-     * configured pseudo-Ctrl modifier is currently active, combining Android's
-     * KeyEvent meta state with tracked physical key state (necessary on devices
-     * such as the Unihertz Titan where SYM does not always set META_SYM_ON).
+     * Returns whether either the physical Ctrl key (without Alt/Meta) or any
+     * selected pseudo-Ctrl key is currently active.
      */
     boolean isShortcutModifierActive(int metaState, boolean ctrlDown, boolean symDown,
                                      boolean rightShiftDown, boolean leftShiftDown,
@@ -301,27 +483,16 @@ final class HardwareKeyConfig {
         if (ctrl) {
             return !alt;
         }
-        if (pseudoCtrlMode == MOD_NONE) return false;
+        if (pseudoCtrlMask == 0) return false;
         boolean sym = symDown || (metaState & KeyEvent.META_SYM_ON) != 0;
         boolean rightShift = rightShiftDown || (metaState & KeyEvent.META_SHIFT_RIGHT_ON) != 0;
         boolean leftShift = leftShiftDown || (metaState & KeyEvent.META_SHIFT_LEFT_ON) != 0;
-        boolean anyShift = rightShift || leftShift || (metaState & KeyEvent.META_SHIFT_ON) != 0;
-        switch (pseudoCtrlMode) {
-            case MOD_SYM_OR_RIGHT_SHIFT:
-                return !alt && (sym || rightShift);
-            case MOD_SYM:
-                return !alt && sym;
-            case MOD_RIGHT_SHIFT:
-                return !alt && rightShift;
-            case MOD_LEFT_SHIFT:
-                return !alt && leftShift;
-            case MOD_ANY_SHIFT:
-                return !alt && anyShift;
-            case MOD_ALT:
-                return alt;
-            default:
-                return false;
-        }
+        if (hasPseudoCtrlFlag(FLAG_ALT) && alt) return true;
+        if (alt) return false;
+        if (hasPseudoCtrlFlag(FLAG_SYM) && sym) return true;
+        if (hasPseudoCtrlFlag(FLAG_RIGHT_SHIFT) && rightShift) return true;
+        if (hasPseudoCtrlFlag(FLAG_LEFT_SHIFT) && leftShift) return true;
+        return false;
     }
 
     /** Returns the shortcut action bound to `keyCode`, or {@link #ACTION_NONE}. */
@@ -349,15 +520,14 @@ final class HardwareKeyConfig {
 
     /** Short prefix shown before shortcut key labels in settings (e.g. "Sym / 右Shift"). */
     String modifierPrefix() {
-        switch (pseudoCtrlMode) {
-            case MOD_SYM_OR_RIGHT_SHIFT: return "Sym / 右Shift";
-            case MOD_SYM: return "Sym";
-            case MOD_RIGHT_SHIFT: return "右Shift";
-            case MOD_LEFT_SHIFT: return "左Shift";
-            case MOD_ANY_SHIFT: return "Shift";
-            case MOD_ALT: return "Alt";
-            default: return "Ctrl";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < SELECTABLE_MOD_FLAGS.length; i++) {
+            if (hasPseudoCtrlFlag(SELECTABLE_MOD_FLAGS[i])) {
+                if (sb.length() > 0) sb.append(" / ");
+                sb.append(SELECTABLE_MOD_SHORT[i]);
+            }
         }
+        return sb.length() > 0 ? sb.toString() : "Ctrl";
     }
 
     static String keyLabel(int keyCode) {
@@ -396,6 +566,11 @@ final class HardwareKeyConfig {
             case ACTION_PASTE: return "貼り付け";
             case ACTION_UNDO: return "元に戻す（Undo）";
             case ACTION_REDO: return "やり直す（Redo）";
+            case ACTION_TO_HIRAGANA: return "ひらがな変換（F6）";
+            case ACTION_TO_KATAKANA: return "全角カタカナ変換（F7）";
+            case ACTION_TO_HALF_KATAKANA: return "半角カタカナ変換（F8）";
+            case ACTION_TO_FULL_ASCII: return "全角英数変換（F9）";
+            case ACTION_TO_HALF_ASCII: return "半角英数変換（F10）";
             case ACTION_BACKSPACE: return "Backspace";
             case ACTION_DELETE: return "Delete";
             case ACTION_ENTER: return "Enter";
@@ -411,9 +586,9 @@ final class HardwareKeyConfig {
         if (cfg.preset == PRESET_OFF || cfg.shortcuts.isEmpty()) {
             return "Alt記号入力・日英切替";
         }
-        if (cfg.pseudoCtrlMode == MOD_NONE) {
+        if (cfg.pseudoCtrlMask == 0) {
             return "物理Ctrl・" + PRESET_LABELS[cfg.preset];
         }
-        return cfg.modifierPrefix() + " 擬似Ctrl・" + PRESET_LABELS[cfg.preset];
+        return cfg.modifierPrefix() + "・" + PRESET_LABELS[cfg.preset];
     }
 }

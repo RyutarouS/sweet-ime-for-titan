@@ -51,8 +51,14 @@ final class Prefs {
     static final String HW_ALT_SPACE_TOGGLE = "hw_alt_space_toggle";
     /** Toggle Japanese/English mode with Shift+Space (when not selecting conversion candidates). */
     static final String HW_SHIFT_SPACE_TOGGLE = "hw_shift_space_toggle";
-    /** Which modifier key acts as pseudo-Ctrl on a hardware keyboard (see HardwareKeyConfig). */
+    /** Legacy pseudo-Ctrl selector (migrated to HW_PSEUDO_CTRL_MASK). */
     static final String HW_PSEUDO_CTRL = "hw_pseudo_ctrl";
+    /** Bitmask of up to 2 keys acting as pseudo-Ctrl (see HardwareKeyConfig). */
+    static final String HW_PSEUDO_CTRL_MASK = "hw_pseudo_ctrl_mask";
+    /** Enable AquaMozc-style one-shot and double-tap lock for Shift and Alt. */
+    static final String HW_STICKY_MODIFIERS = "hw_sticky_modifiers";
+    /** Show mode and Alt/Shift state in the Android status bar while using a hardware keyboard. */
+    static final String HW_STATUS_ICON = "hw_status_icon";
     /** Shortcut preset ID for pseudo-Ctrl combinations (see HardwareKeyConfig). */
     static final String HW_SHORTCUT_PRESET = "hw_shortcut_preset";
     /** Serialized custom shortcut bindings ("keyCode=actionId;..."). */

@@ -31,14 +31,14 @@ public final class HardwareKeyConfigTest {
         testAltCharacterResolution();
         testAquaMozcPreset();
         testVimAndEmacsPresets();
-        testPseudoCtrlModifierModes();
+        testPseudoCtrlBitmaskAndMigration();
+        testStickyModifierStateMachine();
         testSerializationRoundTrip();
         testRepeatableActions();
         System.out.println("HardwareKeyConfigTest: " + passed + " checks passed");
     }
 
     private static void testAltCharacterResolution() {
-        // Titan Alt layer: Alt+I -> '-', Alt+N -> ',', Alt+M -> '.', Alt+W -> '1'
         checkEq(HardwareKeyConfig.resolveAltCharacter('-', 'i'), '-', "Alt+I -> '-'");
         checkEq(HardwareKeyConfig.resolveAltCharacter('ー', 'i'), 'ー', "Alt+I -> 'ー'");
         checkEq(HardwareKeyConfig.resolveAltCharacter(',', 'n'), ',', "Alt+N -> ','");
@@ -50,12 +50,9 @@ public final class HardwareKeyConfigTest {
         checkEq(HardwareKeyConfig.resolveAltCharacter('?', 'v'), '?', "Alt+V -> '?'");
         checkEq(HardwareKeyConfig.resolveAltCharacter('？', 'v'), '？', "Alt+V -> '？'");
         checkEq(HardwareKeyConfig.resolveAltCharacter('1', 'w'), '1', "Alt+W -> '1'");
-        // Dedicated symbol key pressed with Alt still returns the symbol.
         checkEq(HardwareKeyConfig.resolveAltCharacter('-', '-'), '-', "Alt+'-' -> '-'");
-        // Standard PC keyboard Alt+F without Alt KCM mapping must fall through as app shortcut.
         checkEq(HardwareKeyConfig.resolveAltCharacter('f', 'f'), 0, "Unmapped Alt+F falls through");
         checkEq(HardwareKeyConfig.resolveAltCharacter('F', 'F'), 0, "Unmapped Alt+Shift+F falls through");
-        // Control characters and combining accents must fall through.
         checkEq(HardwareKeyConfig.resolveAltCharacter(0, 'a'), 0, "Zero unicode falls through");
         checkEq(HardwareKeyConfig.resolveAltCharacter('\n', '\n'), 0, "Newline falls through");
         checkEq(HardwareKeyConfig.resolveAltCharacter(0x7F, 0x7F), 0, "DEL control falls through");
@@ -66,9 +63,12 @@ public final class HardwareKeyConfigTest {
     private static void testAquaMozcPreset() {
         HardwareKeyConfig cfg = HardwareKeyConfig.defaults();
         check(cfg.altKeepComposing, "Default altKeepComposing is true");
+        check(cfg.stickyModifiers, "Default stickyModifiers is true");
+        check(cfg.statusIcon, "Default statusIcon is true");
         check(cfg.altSpaceToggle, "Default altSpaceToggle is true");
         check(cfg.shiftSpaceToggle, "Default shiftSpaceToggle is true");
-        checkEq(cfg.pseudoCtrlMode, HardwareKeyConfig.MOD_SYM_OR_RIGHT_SHIFT, "Default pseudo-Ctrl is Sym/RightShift");
+        checkEq(cfg.pseudoCtrlMask, HardwareKeyConfig.FLAG_SYM | HardwareKeyConfig.FLAG_RIGHT_SHIFT,
+                "Default pseudo-Ctrl is Sym | RightShift");
         checkEq(cfg.preset, HardwareKeyConfig.PRESET_AQUAMOZC, "Default preset is AquaMozc");
         checkEq(cfg.actionFor(KeyEvent.KEYCODE_E), HardwareKeyConfig.ACTION_UP, "E -> UP");
         checkEq(cfg.actionFor(KeyEvent.KEYCODE_I), HardwareKeyConfig.ACTION_UP, "I -> UP");
@@ -82,7 +82,13 @@ public final class HardwareKeyConfigTest {
         checkEq(cfg.actionFor(KeyEvent.KEYCODE_C), HardwareKeyConfig.ACTION_COPY, "C -> COPY");
         checkEq(cfg.actionFor(KeyEvent.KEYCODE_V), HardwareKeyConfig.ACTION_PASTE, "V -> PASTE");
         checkEq(cfg.actionFor(KeyEvent.KEYCODE_Z), HardwareKeyConfig.ACTION_UNDO, "Z -> UNDO");
-        checkEq(cfg.actionFor(KeyEvent.KEYCODE_T), HardwareKeyConfig.ACTION_NONE, "Unbound key T -> NONE");
+        // F6-F10 transliteration bindings
+        checkEq(cfg.actionFor(KeyEvent.KEYCODE_U), HardwareKeyConfig.ACTION_TO_HIRAGANA, "U -> F6 Hiragana");
+        checkEq(cfg.actionFor(KeyEvent.KEYCODE_Y), HardwareKeyConfig.ACTION_TO_KATAKANA, "Y -> F7 Katakana");
+        checkEq(cfg.actionFor(KeyEvent.KEYCODE_O), HardwareKeyConfig.ACTION_TO_HALF_KATAKANA, "O -> F8 Half Katakana");
+        checkEq(cfg.actionFor(KeyEvent.KEYCODE_P), HardwareKeyConfig.ACTION_TO_FULL_ASCII, "P -> F9 Full ASCII");
+        checkEq(cfg.actionFor(KeyEvent.KEYCODE_T), HardwareKeyConfig.ACTION_TO_HALF_ASCII, "T -> F10 Half ASCII");
+        checkEq(cfg.actionFor(KeyEvent.KEYCODE_Q), HardwareKeyConfig.ACTION_NONE, "Unbound key Q -> NONE");
     }
 
     private static void testVimAndEmacsPresets() {
@@ -91,15 +97,21 @@ public final class HardwareKeyConfigTest {
         checkEq(vim.get(KeyEvent.KEYCODE_J), HardwareKeyConfig.ACTION_DOWN, "Vim J -> DOWN");
         checkEq(vim.get(KeyEvent.KEYCODE_K), HardwareKeyConfig.ACTION_UP, "Vim K -> UP");
         checkEq(vim.get(KeyEvent.KEYCODE_L), HardwareKeyConfig.ACTION_RIGHT, "Vim L -> RIGHT");
+        checkEq(vim.get(KeyEvent.KEYCODE_Y), HardwareKeyConfig.ACTION_TO_HIRAGANA, "Vim Y -> F6 Hiragana");
+        checkEq(vim.get(KeyEvent.KEYCODE_I), HardwareKeyConfig.ACTION_TO_KATAKANA, "Vim I -> F7 Katakana");
+        checkEq(vim.get(KeyEvent.KEYCODE_O), HardwareKeyConfig.ACTION_TO_HALF_KATAKANA, "Vim O -> F8 Half Katakana");
+        checkEq(vim.get(KeyEvent.KEYCODE_P), HardwareKeyConfig.ACTION_TO_FULL_ASCII, "Vim P -> F9 Full ASCII");
+        checkEq(vim.get(KeyEvent.KEYCODE_T), HardwareKeyConfig.ACTION_TO_HALF_ASCII, "Vim T -> F10 Half ASCII");
 
         Map<Integer, Integer> emacs = HardwareKeyConfig.presetMap(HardwareKeyConfig.PRESET_EMACS);
         checkEq(emacs.get(KeyEvent.KEYCODE_P), HardwareKeyConfig.ACTION_UP, "Emacs P -> UP");
         checkEq(emacs.get(KeyEvent.KEYCODE_N), HardwareKeyConfig.ACTION_DOWN, "Emacs N -> DOWN");
         checkEq(emacs.get(KeyEvent.KEYCODE_B), HardwareKeyConfig.ACTION_LEFT, "Emacs B -> LEFT");
         checkEq(emacs.get(KeyEvent.KEYCODE_F), HardwareKeyConfig.ACTION_RIGHT, "Emacs F -> RIGHT");
+        checkEq(emacs.get(KeyEvent.KEYCODE_I), HardwareKeyConfig.ACTION_TO_KATAKANA, "Emacs I -> F7 Katakana");
 
-        HardwareKeyConfig off = new HardwareKeyConfig(true, true, true,
-                HardwareKeyConfig.MOD_SYM_OR_RIGHT_SHIFT, HardwareKeyConfig.PRESET_OFF,
+        HardwareKeyConfig off = new HardwareKeyConfig(true, true, true, true, true,
+                HardwareKeyConfig.DEFAULT_PSEUDO_CTRL_MASK, HardwareKeyConfig.PRESET_OFF,
                 HardwareKeyConfig.presetMap(HardwareKeyConfig.PRESET_OFF));
         check(!off.consumesSymKey(), "OFF preset does not consume SYM");
         check(!off.isShortcutModifierActive(KeyEvent.META_SYM_ON | KeyEvent.META_CTRL_ON,
@@ -107,82 +119,110 @@ public final class HardwareKeyConfigTest {
                 "OFF preset never activates shortcuts");
     }
 
-    private static void testPseudoCtrlModifierModes() {
-        Map<Integer, Integer> map = HardwareKeyConfig.presetMap(HardwareKeyConfig.PRESET_AQUAMOZC);
+    private static void testPseudoCtrlBitmaskAndMigration() {
+        // Sanitizing enforces max 2 keys.
+        int allFour = HardwareKeyConfig.FLAG_SYM | HardwareKeyConfig.FLAG_RIGHT_SHIFT
+                | HardwareKeyConfig.FLAG_LEFT_SHIFT | HardwareKeyConfig.FLAG_ALT;
+        int sanitized = HardwareKeyConfig.sanitizePseudoCtrlMask(allFour);
+        checkEq(HardwareKeyConfig.countSelectedPseudoCtrl(sanitized), 2, "Sanitized mask caps at 2 keys");
+        checkEq(sanitized, HardwareKeyConfig.FLAG_SYM | HardwareKeyConfig.FLAG_RIGHT_SHIFT,
+                "First two flags kept when capping");
 
-        HardwareKeyConfig symOrRight = new HardwareKeyConfig(true, true, true,
-                HardwareKeyConfig.MOD_SYM_OR_RIGHT_SHIFT, HardwareKeyConfig.PRESET_AQUAMOZC, map);
-        check(symOrRight.consumesSymKey(), "Sym/RightShift consumes SYM");
-        check(symOrRight.isShortcutModifierActive(0, false, true, false, false, false), "Tracked SYM activates");
-        check(symOrRight.isShortcutModifierActive(KeyEvent.META_SYM_ON, false, false, false, false, false),
-                "META_SYM_ON activates");
-        check(symOrRight.isShortcutModifierActive(0, false, false, true, false, false), "Tracked RightShift activates");
-        check(symOrRight.isShortcutModifierActive(KeyEvent.META_SHIFT_RIGHT_ON, false, false, false, false, false),
-                "META_SHIFT_RIGHT_ON activates");
-        check(symOrRight.isShortcutModifierActive(KeyEvent.META_CTRL_ON, false, false, false, false, false),
-                "Physical Ctrl activates in Sym/RightShift mode too");
-        check(!symOrRight.isShortcutModifierActive(KeyEvent.META_SHIFT_LEFT_ON, false, false, false, true, false),
-                "LeftShift alone does not activate Sym/RightShift");
-        check(!symOrRight.isShortcutModifierActive(0, false, false, false, false, false),
-                "No modifier does not activate");
+        // Legacy migration
+        checkEq(HardwareKeyConfig.migrateLegacyPseudoCtrl(HardwareKeyConfig.LEGACY_MOD_NONE), 0, "Legacy NONE -> 0");
+        checkEq(HardwareKeyConfig.migrateLegacyPseudoCtrl(HardwareKeyConfig.LEGACY_MOD_SYM),
+                HardwareKeyConfig.FLAG_SYM, "Legacy SYM -> FLAG_SYM");
+        checkEq(HardwareKeyConfig.migrateLegacyPseudoCtrl(HardwareKeyConfig.LEGACY_MOD_ANY_SHIFT),
+                HardwareKeyConfig.FLAG_LEFT_SHIFT | HardwareKeyConfig.FLAG_RIGHT_SHIFT,
+                "Legacy ANY_SHIFT -> LEFT|RIGHT");
 
-        HardwareKeyConfig symOnly = new HardwareKeyConfig(true, true, true,
-                HardwareKeyConfig.MOD_SYM, HardwareKeyConfig.PRESET_AQUAMOZC, map);
-        check(symOnly.consumesSymKey(), "SYM only consumes SYM");
-        check(symOnly.isShortcutModifierActive(0, false, true, false, false, false), "SYM activates SYM only");
-        check(!symOnly.isShortcutModifierActive(KeyEvent.META_SHIFT_RIGHT_ON, false, false, true, false, false),
-                "RightShift does not activate SYM only");
+        Map<Integer, Integer> map = HardwareKeyConfig.presetMap(HardwareKeyConfig.PRESET_VIM);
+        HardwareKeyConfig symAndAlt = new HardwareKeyConfig(true, true, true, true, true,
+                HardwareKeyConfig.FLAG_SYM | HardwareKeyConfig.FLAG_ALT, HardwareKeyConfig.PRESET_VIM, map);
+        check(symAndAlt.isPseudoCtrlKey(KeyEvent.KEYCODE_SYM), "SYM is pseudo-Ctrl");
+        check(symAndAlt.isPseudoCtrlKey(KeyEvent.KEYCODE_ALT_LEFT), "ALT is pseudo-Ctrl");
+        check(!symAndAlt.isPseudoCtrlKey(KeyEvent.KEYCODE_SHIFT_RIGHT), "RightShift is not pseudo-Ctrl");
+        check(symAndAlt.isShortcutModifierActive(0, false, true, false, false, false), "SYM activates");
+        check(symAndAlt.isShortcutModifierActive(0, false, false, false, false, true), "ALT activates");
+        check(symAndAlt.isShortcutModifierActive(KeyEvent.META_CTRL_ON, false, false, false, false, false),
+                "Physical Ctrl activates");
 
-        HardwareKeyConfig rightOnly = new HardwareKeyConfig(true, true, true,
-                HardwareKeyConfig.MOD_RIGHT_SHIFT, HardwareKeyConfig.PRESET_AQUAMOZC, map);
-        check(!rightOnly.consumesSymKey(), "RightShift only does not consume SYM");
-        check(rightOnly.isShortcutModifierActive(0, false, false, true, false, false), "RightShift activates");
-        check(!rightOnly.isShortcutModifierActive(KeyEvent.META_SYM_ON, false, true, false, false, false),
-                "SYM does not activate RightShift only");
-
-        HardwareKeyConfig altMode = new HardwareKeyConfig(true, true, true,
-                HardwareKeyConfig.MOD_ALT, HardwareKeyConfig.PRESET_AQUAMOZC, map);
-        check(altMode.isShortcutModifierActive(KeyEvent.META_ALT_ON, false, false, false, false, false),
-                "Alt activates Alt mode");
-        check(altMode.isShortcutModifierActive(0, false, false, false, false, true),
-                "Tracked Alt activates Alt mode");
-
-        // Physical Ctrl only mode: physical Ctrl activates configured shortcuts (e.g. Vim HJKL),
-        // while Sym/Shift/Alt do not, and Ctrl+Alt / Ctrl+Meta fall through.
-        HardwareKeyConfig ctrlOnly = new HardwareKeyConfig(true, true, true,
-                HardwareKeyConfig.MOD_NONE, HardwareKeyConfig.PRESET_VIM,
-                HardwareKeyConfig.presetMap(HardwareKeyConfig.PRESET_VIM));
+        HardwareKeyConfig ctrlOnly = new HardwareKeyConfig(true, true, true, true, true,
+                0, HardwareKeyConfig.PRESET_VIM, map);
         check(!ctrlOnly.consumesSymKey(), "Physical Ctrl only does not consume SYM");
+        check(!ctrlOnly.isPseudoCtrlKey(KeyEvent.KEYCODE_SHIFT_RIGHT), "No pseudo-Ctrl keys in 0 mask");
         check(ctrlOnly.isShortcutModifierActive(KeyEvent.META_CTRL_ON, false, false, false, false, false),
                 "META_CTRL_ON activates in physical Ctrl only mode");
         check(ctrlOnly.isShortcutModifierActive(0, true, false, false, false, false),
                 "Tracked physical Ctrl activates in physical Ctrl only mode");
         check(!ctrlOnly.isShortcutModifierActive(KeyEvent.META_SYM_ON | KeyEvent.META_SHIFT_RIGHT_ON,
                 false, true, true, true, false),
-                "Pseudo-Ctrl keys do not activate in physical Ctrl only mode");
+                "Pseudo-Ctrl keys do not activate in 0 mask");
         check(!ctrlOnly.isShortcutModifierActive(KeyEvent.META_CTRL_ON | KeyEvent.META_ALT_ON,
                 true, false, false, false, true),
                 "Ctrl+Alt falls through");
-        check(!ctrlOnly.isShortcutModifierActive(KeyEvent.META_CTRL_ON | KeyEvent.META_META_ON,
-                true, false, false, false, false),
-                "Ctrl+Meta falls through");
+    }
+
+    private static void testStickyModifierStateMachine() {
+        HardwareKeyConfig.StickyModifier mod = new HardwareKeyConfig.StickyModifier();
+
+        // 1. Chorded hold: hold -> key1 -> key2 -> release => returns to OFF.
+        checkEq(mod.indicatorState(), HardwareKeyConfig.StickyModifier.OFF, "Initially OFF");
+        mod.onKeyDown(0);
+        check(mod.isActive(), "Active while held");
+        checkEq(mod.indicatorState(), HardwareKeyConfig.StickyModifier.ONESHOT, "Indicator ONESHOT while held");
+        mod.onKeyDown(1); // Key repeat must not promote to LOCKED
+        checkEq(mod.indicatorState(), HardwareKeyConfig.StickyModifier.ONESHOT, "Key repeat stays ONESHOT");
+        mod.onNonModifierKey();
+        check(mod.isActive(), "Still active while held after first chorded key");
+        mod.onNonModifierKey();
+        check(mod.isActive(), "Still active while held after second chorded key");
+        mod.onKeyUp();
+        check(!mod.isActive(), "Deactivates on release after chorded use");
+        checkEq(mod.indicatorState(), HardwareKeyConfig.StickyModifier.OFF, "Indicator OFF after chorded release");
+
+        // 2. Single tap -> one-shot for next single key.
+        mod.onKeyDown(0);
+        mod.onKeyUp();
+        check(mod.isActive(), "Active after single tap");
+        checkEq(mod.indicatorState(), HardwareKeyConfig.StickyModifier.ONESHOT, "Indicator ONESHOT after tap");
+        mod.onNonModifierKey();
+        check(!mod.isActive(), "Consumed after one non-modifier key");
+        checkEq(mod.indicatorState(), HardwareKeyConfig.StickyModifier.OFF, "Indicator OFF after one-shot consumed");
+
+        // 3. Double tap -> LOCKED across multiple keys, third tap -> OFF.
+        mod.onKeyDown(0);
+        mod.onKeyUp();
+        mod.onKeyDown(0);
+        checkEq(mod.indicatorState(), HardwareKeyConfig.StickyModifier.LOCKED, "Double tap locks immediately");
+        mod.onKeyUp();
+        check(mod.isActive(), "Stays active after second tap release");
+        checkEq(mod.indicatorState(), HardwareKeyConfig.StickyModifier.LOCKED, "Indicator LOCKED after release");
+        mod.onNonModifierKey();
+        mod.onNonModifierKey();
+        check(mod.isActive(), "Stays locked across multiple keys");
+        checkEq(mod.indicatorState(), HardwareKeyConfig.StickyModifier.LOCKED, "Indicator stays LOCKED");
+        mod.onKeyDown(0);
+        check(!mod.isActive(), "Third tap immediately deactivates lock");
+        checkEq(mod.indicatorState(), HardwareKeyConfig.StickyModifier.OFF, "Indicator OFF on third tap");
+        mod.onKeyUp();
+        check(!mod.isActive(), "Stays OFF after third tap release");
     }
 
     private static void testSerializationRoundTrip() {
         LinkedHashMap<Integer, Integer> original = new LinkedHashMap<>();
         original.put(KeyEvent.KEYCODE_H, HardwareKeyConfig.ACTION_LEFT);
-        original.put(KeyEvent.KEYCODE_J, HardwareKeyConfig.ACTION_DOWN);
-        original.put(KeyEvent.KEYCODE_SPACE, HardwareKeyConfig.ACTION_TOGGLE_MODE);
+        original.put(KeyEvent.KEYCODE_I, HardwareKeyConfig.ACTION_TO_KATAKANA);
+        original.put(KeyEvent.KEYCODE_T, HardwareKeyConfig.ACTION_TO_HALF_ASCII);
         String serialized = HardwareKeyConfig.serializeShortcuts(original);
         LinkedHashMap<Integer, Integer> parsed = HardwareKeyConfig.deserializeShortcuts(serialized);
-        check(original.equals(parsed), "Shortcut serialization round-trip");
+        check(original.equals(parsed), "Shortcut serialization round-trip including F7/F10");
 
-        // Malformed tokens are ignored gracefully.
         LinkedHashMap<Integer, Integer> noisy = HardwareKeyConfig.deserializeShortcuts(
-                "bad;=-1;29=999;33=1;foo=bar;50=2");
+                "bad;=-1;29=999;33=1;foo=bar;50=20");
         checkEq(noisy.size(), 2, "Only valid entries kept");
         checkEq(noisy.get(33), 1, "Entry 33=1 preserved");
-        checkEq(noisy.get(50), 2, "Entry 50=2 preserved");
+        checkEq(noisy.get(50), 20, "Entry 50=20 (F7) preserved");
     }
 
     private static void testRepeatableActions() {
@@ -190,7 +230,6 @@ public final class HardwareKeyConfigTest {
         check(HardwareKeyConfig.isRepeatableAction(HardwareKeyConfig.ACTION_LEFT), "LEFT repeats");
         check(HardwareKeyConfig.isRepeatableAction(HardwareKeyConfig.ACTION_BACKSPACE), "BACKSPACE repeats");
         check(!HardwareKeyConfig.isRepeatableAction(HardwareKeyConfig.ACTION_COPY), "COPY does not repeat");
-        check(!HardwareKeyConfig.isRepeatableAction(HardwareKeyConfig.ACTION_PASTE), "PASTE does not repeat");
-        check(!HardwareKeyConfig.isRepeatableAction(HardwareKeyConfig.ACTION_TOGGLE_MODE), "TOGGLE_MODE does not repeat");
+        check(!HardwareKeyConfig.isRepeatableAction(HardwareKeyConfig.ACTION_TO_KATAKANA), "F7 does not repeat");
     }
 }

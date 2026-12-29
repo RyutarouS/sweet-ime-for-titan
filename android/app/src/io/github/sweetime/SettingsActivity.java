@@ -528,10 +528,16 @@ public final class SettingsActivity extends Activity {
         header("物理キーボード");
         HardwareKeyConfig cfg = HardwareKeyConfig.load(this);
 
-        LinearLayout altAndMode = card("Alt 記号入力・日英切り替え");
+        LinearLayout altAndMode = card("Alt / Shift 修飾キー・日英切り替え");
         altAndMode.addView(prefToggle("Alt キーの記号入力で変換を継続",
                 "Alt + 文字キーで「ー」「、」「。」「！」「？」などの記号や数字を入力しても、未確定文字列を確定せず変換を続けます。",
                 Prefs.HW_ALT_KEEP_COMPOSING, true));
+        altAndMode.addView(prefToggle("Shift / Alt のワンショット・2回押しロック",
+                "Shift や Alt を単押しすると次の1文字まで有効になり、2回連続で押すとロック（押しっぱなし）されます。同時押しもそのまま使えます。",
+                Prefs.HW_STICKY_MODIFIERS, true));
+        altAndMode.addView(prefToggle("ステータスバーに状態アイコンを表示",
+                "物理キーボード使用中に、モード（あ / A）と Alt・Shift のワンショット/ロック状態をステータスバーに表示します。",
+                Prefs.HW_STATUS_ICON, true));
         altAndMode.addView(prefToggle("Alt + Space で日英を切り替え",
                 "日本語（かな/ローマ字）と英語（直接入力）を切り替えます。",
                 Prefs.HW_ALT_SPACE_TOGGLE, true));
@@ -539,13 +545,9 @@ public final class SettingsActivity extends Activity {
                 "変換候補の表示中は Shift + Space が前の候補の選択に使われ、それ以外のときに日英を切り替えます。",
                 Prefs.HW_SHIFT_SPACE_TOGGLE, true));
 
-        LinearLayout pseudoCtrl = card("擬似Ctrlキー・プリセット");
-        pseudoCtrl.addView(verticalChoice("擬似Ctrlとして使う修飾キー",
-                HardwareKeyConfig.MOD_LABELS, cfg.pseudoCtrlMode, selected -> {
-                    Prefs.keyboard(this).edit().putInt(Prefs.HW_PSEUDO_CTRL, selected).apply();
-                    show(HARDWARE_KEYBOARD);
-                }));
-        TextView modNote = text("※右Shift を擬似Ctrlにしている間は、大文字入力に左Shift を使えます。Shift の大文字入力と完全に分けたい場合は「Sym キーのみ」を選んでください。",
+        LinearLayout pseudoCtrl = card("仮想Ctrlキー・プリセット");
+        pseudoCtrl.addView(pseudoCtrlCheckboxes(cfg.pseudoCtrlMask));
+        TextView modNote = text("※物理Ctrlキーは常にショートカットに使えます（未選択なら物理Ctrlのみ）。仮想Ctrlに選んだキーはワンショット/ロック修飾の対象から外れます。",
                 13, theme.subText);
         modNote.setPadding(0, dp(2), 0, dp(8));
         pseudoCtrl.addView(modNote);
@@ -592,17 +594,56 @@ public final class SettingsActivity extends Activity {
         });
         bindings.addView(resetPreset);
 
-        LinearLayout guide = card("変換候補の操作");
+        LinearLayout guide = card("変換候補・文字種変換の操作");
         for (String tip : new String[] {
             "Space で次の候補、Shift + Space で前の候補を選びます。",
-            "擬似Ctrl + 上下左右の代用キーで、変換中は候補・文節を移動し、通常時はカーソルを移動します。",
-            "Enter で確定、Esc で変換を取り消します。",
+            "仮想Ctrl / 物理Ctrl + 上下左右の代用キーで、変換中は候補・文節を移動し、通常時はカーソルを移動します。",
+            "入力・変換中に F6〜F10 相当のショートカット（ひらがな・全角カナ・半角カナ・全角英数・半角英数）で文字種を変換できます。",
+            "Enter で確定、Esc で変換またはロック状態を取り消します。",
             "設定は次に入力欄へフォーカスしたときに反映されます。",
         }) {
             TextView line = text("・" + tip, 14, theme.text);
             line.setPadding(0, dp(4), 0, dp(4));
             guide.addView(line);
         }
+    }
+
+    private View pseudoCtrlCheckboxes(int currentMask) {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(0, dp(10), 0, dp(4));
+        col.addView(text("仮想Ctrlとして使うキー（最大 " + HardwareKeyConfig.MAX_PSEUDO_CTRL_KEYS + " つ）", 16, theme.text));
+        int[] mask = {HardwareKeyConfig.sanitizePseudoCtrlMask(currentMask)};
+        for (int i = 0; i < HardwareKeyConfig.SELECTABLE_MOD_FLAGS.length; i++) {
+            final int flag = HardwareKeyConfig.SELECTABLE_MOD_FLAGS[i];
+            android.widget.CheckBox cb = new android.widget.CheckBox(this);
+            cb.setText(HardwareKeyConfig.SELECTABLE_MOD_LABELS[i]);
+            cb.setTextColor(theme.text);
+            cb.setButtonTintList(ColorStateList.valueOf(theme.accent));
+            cb.setChecked((mask[0] & flag) != 0);
+            boolean[] reverting = {false};
+            cb.setOnCheckedChangeListener((button, checked) -> {
+                if (reverting[0]) return;
+                if (checked) {
+                    if (HardwareKeyConfig.countSelectedPseudoCtrl(mask[0]) >= HardwareKeyConfig.MAX_PSEUDO_CTRL_KEYS) {
+                        reverting[0] = true;
+                        button.setChecked(false);
+                        reverting[0] = false;
+                        Toast.makeText(this,
+                                "仮想Ctrlキーは最大 " + HardwareKeyConfig.MAX_PSEUDO_CTRL_KEYS + " つまで選択できます",
+                                Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    mask[0] |= flag;
+                } else {
+                    mask[0] &= ~flag;
+                }
+                HardwareKeyConfig.savePseudoCtrlMask(this, mask[0]);
+                show(HARDWARE_KEYBOARD);
+            });
+            col.addView(cb);
+        }
+        return col;
     }
 
     private View verticalChoice(String title, String[] labels, int current,
