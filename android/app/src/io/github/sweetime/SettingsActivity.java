@@ -600,11 +600,36 @@ public final class SettingsActivity extends Activity {
         });
         bindings.addView(resetPreset);
 
+        LinearLayout typingAux = card("長押し・Sym単押し・候補表示");
+        typingAux.addView(verticalChoice("文字キー長押しの動作",
+                HardwareKeyConfig.LONG_PRESS_LABELS, cfg.longPressMode, selected ->
+                        Prefs.keyboard(this).edit().putInt(Prefs.HW_LONG_PRESS_MODE, selected).apply()));
+        typingAux.addView(verticalChoice("Sym キー単押し時の動作",
+                HardwareKeyConfig.SYM_TAP_LABELS, cfg.symTapAction, selected ->
+                        Prefs.keyboard(this).edit().putInt(Prefs.HW_SYM_TAP_ACTION, selected).apply()));
+        TextView symNote = text("※Sym キーを押しながら他のキーを押した場合はショートカットとして動作し、単押ししたときだけパネルが開きます。",
+                13, theme.subText);
+        symNote.setPadding(0, 0, 0, dp(6));
+        typingAux.addView(symNote);
+        typingAux.addView(verticalChoice("候補ウィンドウの表示スタイル",
+                HardwareKeyConfig.CANDIDATE_STYLE_LABELS, cfg.candidateStyle, selected ->
+                        Prefs.keyboard(this).edit().putInt(Prefs.HW_CANDIDATE_STYLE, selected).apply()));
+
+        LinearLayout enHelpers = card("英語入力の補助（物理キーボード）");
+        enHelpers.addView(prefToggle("スペース2回でピリオド（. ）を入力",
+                "英語モードで単語のあとにスペースを2回続けて押すと「. 」に変換します。",
+                Prefs.HW_EN_DOUBLE_SPACE_PERIOD, true));
+        enHelpers.addView(prefToggle("文頭を自動で小文字→大文字にする",
+                "英語モードの文頭などで、最初の1文字目を自動的に大文字にします。",
+                Prefs.HW_EN_AUTO_CAP, true));
+
         LinearLayout guide = card("変換候補・文字種変換の操作");
         for (String tip : new String[] {
             "Space で次の候補、Shift + Space で前の候補を選びます。",
             "仮想Ctrl / 物理Ctrl + 上下左右の代用キーで、変換中は候補・文節を移動し、通常時はカーソルを移動します。",
+            "変換中に Shift + 物理Ctrl / 仮想Ctrl + 左/右（または専用の割り当て）で、文節の区切りを伸縮できます。",
             "入力・変換中に F6〜F10 相当のショートカット（ひらがな・全角カナ・半角カナ・全角英数・半角英数）で文字種を変換できます。",
+            "Sym キーの単押し（またはショートカット割り当て）で絵文字・クリップボード履歴を開き、Esc または再押しで閉じます。",
             "Enter で確定、Esc で変換またはロック状態を取り消します。",
             "設定は次に入力欄へフォーカスしたときに反映されます。",
         }) {
@@ -666,6 +691,7 @@ public final class SettingsActivity extends Activity {
         col.addView(text(title, 16, theme.text));
         RadioGroup group = new RadioGroup(this);
         group.setOrientation(RadioGroup.VERTICAL);
+        int[] selected = {current};
         for (int i = 0; i < labels.length; i++) {
             RadioButton rb = new RadioButton(this);
             rb.setId(View.generateViewId());
@@ -680,7 +706,10 @@ public final class SettingsActivity extends Activity {
             View option = g.findViewById(id);
             if (option == null) return;
             int value = (int) option.getTag();
-            if (value != current) onSelect.accept(value);
+            if (value != selected[0]) {
+                selected[0] = value;
+                onSelect.accept(value);
+            }
         });
         col.addView(group);
         return col;

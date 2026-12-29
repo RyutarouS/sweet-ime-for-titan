@@ -346,9 +346,18 @@ jobs:
           Expand-Archive -LiteralPath $archive -DestinationPath $env:RUNNER_TEMP
           Join-Path $env:RUNNER_TEMP $package | Add-Content -LiteralPath $env:GITHUB_PATH
 
+      - name: Cache the debug signing key
+        if: github.ref_type != 'tag'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.android/debug.keystore
+          key: android-debug-keystore-v1
+
       - name: Build the Android APK
+        id: build-apk
         env:
           SWEET_IME_ALPHA_FEEDBACK_URL: ${{ vars.SWEET_IME_ALPHA_FEEDBACK_URL }}
+          HAS_CUSTOM_KEYSTORE: ${{ secrets.SWEET_ANDROID_KEYSTORE_B64 != '' && secrets.SWEET_ANDROID_KEYSTORE_PASS != '' }}
         run: |
           $platform = Join-Path $env:ANDROID_HOME 'platforms\android-36\android.jar'
           $buildTools = Join-Path $env:ANDROID_HOME 'build-tools\36.0.0'
@@ -358,17 +367,18 @@ jobs:
           }
           $env:ANDROID_NDK_HOME = $env:ANDROID_NDK_LATEST_HOME
           $env:JAVA_HOME = $env:JAVA_HOME_17_X64
-          # A tag build signs in the next step, which is the only step that
-          # sees the key. Other builds use the throwaway debug key so the
-          # emulator smoke test can install the APK.
-          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+          # Tag builds (and same-repo builds with persistent keystore secrets)
+          # sign in the next step. Other builds reuse the cached debug.keystore
+          # so test installs can be updated in place without losing settings.
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -or $env:HAS_CUSTOM_KEYSTORE -eq 'true') {
+            Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value 'custom_sign=true'
             ./android/build.ps1 -Dictionary data/system.dict -NoSign
           } else {
             ./android/build.ps1 -Dictionary data/system.dict
           }
 
       - name: Sign the Android APK
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' || steps.build-apk.outputs.custom_sign == 'true'
         env:
           KEYSTORE_B64: ${{ secrets.SWEET_ANDROID_KEYSTORE_B64 }}
           SWEET_ANDROID_KEYSTORE_PASS: ${{ secrets.SWEET_ANDROID_KEYSTORE_PASS }}
