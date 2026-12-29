@@ -45,6 +45,24 @@ final class Prefs {
     static final String THEME = "theme";
     static final String FONT = "font";
     static final String FONT_FILE_NAME = "font_file_name";
+    /** Keep composing text when typing printable symbols/digits with Alt on a hardware keyboard. */
+    static final String HW_ALT_KEEP_COMPOSING = "hw_alt_keep_composing";
+    /** Toggle Japanese/English mode with Alt+Space on a hardware keyboard. */
+    static final String HW_ALT_SPACE_TOGGLE = "hw_alt_space_toggle";
+    /** Toggle Japanese/English mode with Shift+Space (when not selecting conversion candidates). */
+    static final String HW_SHIFT_SPACE_TOGGLE = "hw_shift_space_toggle";
+    /** Legacy pseudo-Ctrl selector (migrated to HW_PSEUDO_CTRL_MASK). */
+    static final String HW_PSEUDO_CTRL = "hw_pseudo_ctrl";
+    /** Bitmask of up to 2 keys acting as pseudo-Ctrl (see HardwareKeyConfig). */
+    static final String HW_PSEUDO_CTRL_MASK = "hw_pseudo_ctrl_mask";
+    /** Enable AquaMozc-style one-shot and double-tap lock for Shift and Alt. */
+    static final String HW_STICKY_MODIFIERS = "hw_sticky_modifiers";
+    /** Show mode and Alt/Shift state in the Android status bar while using a hardware keyboard. */
+    static final String HW_STATUS_ICON = "hw_status_icon";
+    /** Shortcut preset ID for pseudo-Ctrl combinations (see HardwareKeyConfig). */
+    static final String HW_SHORTCUT_PRESET = "hw_shortcut_preset";
+    /** Serialized custom shortcut bindings ("keyCode=actionId;..."). */
+    static final String HW_SHORTCUT_MAP = "hw_shortcut_map";
 
     private Prefs() {}
 
@@ -58,6 +76,11 @@ final class Prefs {
 
     static int number(Context c, String key, int def) {
         return keyboard(c).getInt(key, def);
+    }
+
+    static String text(Context c, String key, String def) {
+        String value = keyboard(c).getString(key, def);
+        return value != null ? value : def;
     }
 
     /** The row height the old three-way choice gave (Gboard-sized by default). */

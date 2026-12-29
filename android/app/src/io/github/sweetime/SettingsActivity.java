@@ -64,6 +64,7 @@ public final class SettingsActivity extends Activity {
     private static final String AI = "ai";
     private static final String LEARNING = "learning";
     private static final String KEYBOARD = "keyboard";
+    private static final String HARDWARE_KEYBOARD = "hardware_keyboard";
     private static final String THEME = "theme";
     private static final String ABOUT = "about";
     private static final int PICK_FONT = 1;
@@ -83,6 +84,7 @@ public final class SettingsActivity extends Activity {
     /** Home page summaries, refreshed on resume. */
     private TextView aiSummary;
     private TextView learningSummary;
+    private TextView hwSummary;
     /** Handles back on a category page (Android 13 and later). */
     private Object backCallback;
     private boolean fontImporting;
@@ -196,6 +198,8 @@ public final class SettingsActivity extends Activity {
 
     /** Replaces the content with page `p`. */
     private void show(String p) {
+        boolean samePage = p.equals(page) && scroll.getChildCount() > 0;
+        int savedScrollY = samePage ? scroll.getScrollY() : 0;
         page = p;
         status = null;
         enable = null;
@@ -204,6 +208,7 @@ public final class SettingsActivity extends Activity {
         aiStatus = null;
         aiSummary = null;
         learningSummary = null;
+        hwSummary = null;
         updateText = null;
         updateNotes = null;
         updateButton = null;
@@ -229,6 +234,9 @@ public final class SettingsActivity extends Activity {
             case KEYBOARD:
                 keyboardPage();
                 break;
+            case HARDWARE_KEYBOARD:
+                hardwareKeyboardPage();
+                break;
             case THEME:
                 themePage();
                 break;
@@ -242,8 +250,12 @@ public final class SettingsActivity extends Activity {
         }
         scroll.removeAllViews();
         scroll.addView(box);
-        scroll.scrollTo(0, 0);
-        scroll.requestFocus();
+        if (samePage) {
+            scroll.post(() -> scroll.scrollTo(0, savedScrollY));
+        } else {
+            scroll.scrollTo(0, 0);
+            scroll.requestFocus();
+        }
         updateBack();
         updateStatus();
         updateSummaries();
@@ -318,6 +330,7 @@ public final class SettingsActivity extends Activity {
         aiSummary = entry(list, Icons.SPARKLE, "AI 変換", "", AI);
         learningSummary = entry(list, Icons.HISTORY, "学習とプライバシー", "", LEARNING);
         entry(list, Icons.KEYBOARD, "キーボード", "かな・英数フリック、キーの高さ、振動と音", KEYBOARD);
+        hwSummary = entry(list, Icons.KEYBOARD, "物理キーボード", "", HARDWARE_KEYBOARD);
         int t = Math.max(0, Math.min(Prefs.number(this, Prefs.THEME, 0), Theme.LABELS.length - 1));
         entry(list, Icons.PALETTE, "テーマとフォント", Theme.LABELS[t], THEME);
         entry(list, Icons.INFO, "このアプリについて", "バージョン " + version() + "・ライセンス", ABOUT);
@@ -515,6 +528,214 @@ public final class SettingsActivity extends Activity {
             line.setPadding(0, dp(4), 0, dp(4));
             help.addView(line);
         }
+    }
+
+    private void hardwareKeyboardPage() {
+        header("物理キーボード");
+        HardwareKeyConfig cfg = HardwareKeyConfig.load(this);
+
+        LinearLayout altAndMode = card("Alt / Shift 修飾キー・日英切り替え");
+        altAndMode.addView(prefToggle("Alt キーの記号入力で変換を継続",
+                "Alt + 文字キーで「ー」「、」「。」「！」「？」などの記号や数字を入力しても、未確定文字列を確定せず変換を続けます。",
+                Prefs.HW_ALT_KEEP_COMPOSING, true));
+        altAndMode.addView(prefToggle("Shift / Alt のワンショット・2回押しロック",
+                "Shift や Alt を単押しすると次の1文字まで有効になり、2回連続で押すとロック（押しっぱなし）されます。同時押しもそのまま使えます。",
+                Prefs.HW_STICKY_MODIFIERS, true));
+        altAndMode.addView(prefToggle("ステータスバーに状態アイコンを表示",
+                "物理キーボード使用中に、モード（あ / A）と Alt・Shift のワンショット/ロック状態をステータスバーに表示します。",
+                Prefs.HW_STATUS_ICON, true));
+        altAndMode.addView(prefToggle("Alt + Space で日英を切り替え",
+                "日本語（かな/ローマ字）と英語（直接入力）を切り替えます。",
+                Prefs.HW_ALT_SPACE_TOGGLE, true));
+        altAndMode.addView(prefToggle("Shift + Space で日英を切り替え",
+                "変換候補の表示中は Shift + Space が前の候補の選択に使われ、それ以外のときに日英を切り替えます。",
+                Prefs.HW_SHIFT_SPACE_TOGGLE, true));
+
+        LinearLayout pseudoCtrl = card("仮想Ctrlキー・プリセット");
+        pseudoCtrl.addView(pseudoCtrlCheckboxes(cfg.pseudoCtrlMask));
+        TextView modNote = text("※物理Ctrlキーは常にショートカットに使えます（未選択なら物理Ctrlのみ）。仮想Ctrlに選んだキーはワンショット/ロック修飾の対象から外れます。",
+                13, theme.subText);
+        modNote.setPadding(0, dp(2), 0, dp(8));
+        pseudoCtrl.addView(modNote);
+        pseudoCtrl.addView(verticalChoice("ショートカットのプリセット",
+                HardwareKeyConfig.PRESET_LABELS, cfg.preset, selected -> {
+                    HardwareKeyConfig.savePreset(this, selected);
+                    show(HARDWARE_KEYBOARD);
+                }));
+
+        LinearLayout bindings = card("ショートカットの割り当て");
+        String prefix = cfg.modifierPrefix();
+        if (cfg.shortcuts.isEmpty()) {
+            TextView empty = text("割り当てられたショートカットはありません。", 14, theme.subText);
+            empty.setPadding(0, dp(4), 0, dp(8));
+            bindings.addView(empty);
+        } else {
+            for (java.util.Map.Entry<Integer, Integer> item : cfg.shortcuts.entrySet()) {
+                int keyCode = item.getKey();
+                int action = item.getValue();
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(8), dp(10), dp(8), dp(10));
+                row.setBackground(ripple());
+                row.setFocusable(true);
+                LinearLayout labels = new LinearLayout(this);
+                labels.setOrientation(LinearLayout.VERTICAL);
+                labels.setPadding(0, 0, dp(8), 0);
+                labels.addView(text(prefix + " + " + HardwareKeyConfig.keyLabel(keyCode), 16, theme.text));
+                labels.addView(text(HardwareKeyConfig.actionLabel(action), 13, theme.subText));
+                row.addView(labels, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+                row.addView(icon(Icons.RIGHT, theme.subText, 20), new LinearLayout.LayoutParams(dp(24), dp(24)));
+                row.setOnClickListener(v -> editHardwareShortcutAction(cfg, keyCode, action, true));
+                bindings.addView(row);
+            }
+        }
+        Button addShortcut = button("ショートカットを追加");
+        addShortcut.setOnClickListener(v -> pickHardwareShortcutKey(cfg));
+        bindings.addView(addShortcut);
+        Button resetPreset = tonalButton("AquaMozc 風（標準）に戻す");
+        resetPreset.setOnClickListener(v -> {
+            HardwareKeyConfig.savePreset(this, HardwareKeyConfig.PRESET_AQUAMOZC);
+            show(HARDWARE_KEYBOARD);
+        });
+        bindings.addView(resetPreset);
+
+        LinearLayout guide = card("変換候補・文字種変換の操作");
+        for (String tip : new String[] {
+            "Space で次の候補、Shift + Space で前の候補を選びます。",
+            "仮想Ctrl / 物理Ctrl + 上下左右の代用キーで、変換中は候補・文節を移動し、通常時はカーソルを移動します。",
+            "入力・変換中に F6〜F10 相当のショートカット（ひらがな・全角カナ・半角カナ・全角英数・半角英数）で文字種を変換できます。",
+            "Enter で確定、Esc で変換またはロック状態を取り消します。",
+            "設定は次に入力欄へフォーカスしたときに反映されます。",
+        }) {
+            TextView line = text("・" + tip, 14, theme.text);
+            line.setPadding(0, dp(4), 0, dp(4));
+            guide.addView(line);
+        }
+        String lastKey = SweetIme.lastHardwareKeyInfo;
+        if (lastKey != null && !lastKey.isEmpty()) {
+            TextView diag = text("最後に検出した物理キー: " + lastKey, 12, theme.subText);
+            diag.setPadding(0, dp(8), 0, 0);
+            guide.addView(diag);
+        }
+    }
+
+    private View pseudoCtrlCheckboxes(int currentMask) {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(0, dp(10), 0, dp(4));
+        col.addView(text("仮想Ctrlとして使うキー（最大 " + HardwareKeyConfig.MAX_PSEUDO_CTRL_KEYS + " つ）", 16, theme.text));
+        int[] mask = {HardwareKeyConfig.sanitizePseudoCtrlMask(currentMask)};
+        for (int i = 0; i < HardwareKeyConfig.SELECTABLE_MOD_FLAGS.length; i++) {
+            final int flag = HardwareKeyConfig.SELECTABLE_MOD_FLAGS[i];
+            android.widget.CheckBox cb = new android.widget.CheckBox(this);
+            cb.setText(HardwareKeyConfig.SELECTABLE_MOD_LABELS[i]);
+            cb.setTextColor(theme.text);
+            cb.setButtonTintList(ColorStateList.valueOf(theme.accent));
+            cb.setChecked((mask[0] & flag) != 0);
+            boolean[] reverting = {false};
+            cb.setOnCheckedChangeListener((button, checked) -> {
+                if (reverting[0]) return;
+                if (checked) {
+                    if (HardwareKeyConfig.countSelectedPseudoCtrl(mask[0]) >= HardwareKeyConfig.MAX_PSEUDO_CTRL_KEYS) {
+                        reverting[0] = true;
+                        button.setChecked(false);
+                        reverting[0] = false;
+                        Toast.makeText(this,
+                                "仮想Ctrlキーは最大 " + HardwareKeyConfig.MAX_PSEUDO_CTRL_KEYS + " つまで選択できます",
+                                Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    mask[0] |= flag;
+                } else {
+                    mask[0] &= ~flag;
+                }
+                HardwareKeyConfig.savePseudoCtrlMask(this, mask[0]);
+                show(HARDWARE_KEYBOARD);
+            });
+            col.addView(cb);
+        }
+        return col;
+    }
+
+    private View verticalChoice(String title, String[] labels, int current,
+                                java.util.function.IntConsumer onSelect) {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(0, dp(10), 0, dp(6));
+        col.addView(text(title, 16, theme.text));
+        RadioGroup group = new RadioGroup(this);
+        group.setOrientation(RadioGroup.VERTICAL);
+        for (int i = 0; i < labels.length; i++) {
+            RadioButton rb = new RadioButton(this);
+            rb.setId(View.generateViewId());
+            rb.setText(labels[i]);
+            rb.setTextColor(theme.text);
+            rb.setButtonTintList(ColorStateList.valueOf(theme.accent));
+            rb.setTag(i);
+            group.addView(rb);
+            if (i == current) group.check(rb.getId());
+        }
+        group.setOnCheckedChangeListener((g, id) -> {
+            View option = g.findViewById(id);
+            if (option == null) return;
+            int value = (int) option.getTag();
+            if (value != current) onSelect.accept(value);
+        });
+        col.addView(group);
+        return col;
+    }
+
+    private void pickHardwareShortcutKey(HardwareKeyConfig cfg) {
+        int[] keys = HardwareKeyConfig.ASSIGNABLE_KEYS;
+        String[] labels = new String[keys.length];
+        for (int i = 0; i < keys.length; i++) {
+            int existing = cfg.actionFor(keys[i]);
+            String label = HardwareKeyConfig.keyLabel(keys[i]);
+            labels[i] = existing == HardwareKeyConfig.ACTION_NONE
+                    ? label
+                    : label + "（現在: " + HardwareKeyConfig.actionLabel(existing) + "）";
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("割り当てるキーを選択")
+                .setItems(labels, (dialog, which) -> {
+                    int keyCode = keys[which];
+                    int current = cfg.actionFor(keyCode);
+                    editHardwareShortcutAction(cfg, keyCode, current, current != HardwareKeyConfig.ACTION_NONE);
+                })
+                .setNegativeButton("キャンセル", null)
+                .show();
+    }
+
+    private void editHardwareShortcutAction(HardwareKeyConfig cfg, int keyCode,
+                                            int currentAction, boolean allowDelete) {
+        int[] actions = HardwareKeyConfig.ASSIGNABLE_ACTIONS;
+        String[] labels = new String[actions.length];
+        int checked = 0;
+        for (int i = 0; i < actions.length; i++) {
+            labels[i] = HardwareKeyConfig.actionLabel(actions[i]);
+            if (actions[i] == currentAction) checked = i;
+        }
+        int[] selected = {checked};
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                .setTitle(cfg.modifierPrefix() + " + " + HardwareKeyConfig.keyLabel(keyCode))
+                .setSingleChoiceItems(labels, checked, (dialog, which) -> selected[0] = which)
+                .setPositiveButton("保存", (dialog, which) -> {
+                    java.util.LinkedHashMap<Integer, Integer> updated = new java.util.LinkedHashMap<>(cfg.shortcuts);
+                    updated.put(keyCode, actions[selected[0]]);
+                    HardwareKeyConfig.saveCustomShortcuts(this, updated);
+                    show(HARDWARE_KEYBOARD);
+                })
+                .setNegativeButton("キャンセル", null);
+        if (allowDelete) {
+            builder.setNeutralButton("削除", (dialog, which) -> {
+                java.util.LinkedHashMap<Integer, Integer> updated = new java.util.LinkedHashMap<>(cfg.shortcuts);
+                updated.remove(keyCode);
+                HardwareKeyConfig.saveCustomShortcuts(this, updated);
+                show(HARDWARE_KEYBOARD);
+            });
+        }
+        builder.show();
     }
 
     private void themePage() {
@@ -755,6 +976,9 @@ public final class SettingsActivity extends Activity {
         if (learningSummary != null) {
             learningSummary.setText((engine.get("learning") ? "学習オン" : "学習オフ")
                     + "・覚えた単語 " + Native.learnedCount(historyFile()) + " 件");
+        }
+        if (hwSummary != null) {
+            hwSummary.setText(HardwareKeyConfig.summary(this));
         }
     }
 

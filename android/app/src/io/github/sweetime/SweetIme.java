@@ -63,6 +63,33 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
     /** The IME asked to show its window for the floating list (not the app for the soft keys). */
     private boolean floatingShowRequested;
     private final java.util.HashSet<Integer> consumedKeys = new java.util.HashSet<>();
+    private HardwareKeyConfig hwConfig = HardwareKeyConfig.defaults();
+    private boolean hwCtrlDown;
+    private boolean hwSymDown;
+    private boolean hwRightShiftDown;
+    private boolean hwLeftShiftDown;
+    private boolean hwAltDown;
+    private final HardwareKeyConfig.StickyModifier stickyCtrl = new HardwareKeyConfig.StickyModifier();
+    private final HardwareKeyConfig.StickyModifier stickyAlt = new HardwareKeyConfig.StickyModifier();
+    private final HardwareKeyConfig.StickyModifier stickyShift = new HardwareKeyConfig.StickyModifier();
+    private int shownStatusIcon;
+    private boolean hardwareKeySeen;
+    private Toast modeToast;
+    /** Recent hardware key events seen by the IME, shown in Physical Keyboard settings for troubleshooting. */
+    static volatile String lastHardwareKeyInfo = "";
+    private final java.util.ArrayDeque<String> recentHardwareKeys = new java.util.ArrayDeque<>();
+
+    private static final int[] STATUS_ICONS_JP = {
+        R.drawable.stat_ime_jp_a0_s0, R.drawable.stat_ime_jp_a0_s1, R.drawable.stat_ime_jp_a0_s2,
+        R.drawable.stat_ime_jp_a1_s0, R.drawable.stat_ime_jp_a1_s1, R.drawable.stat_ime_jp_a1_s2,
+        R.drawable.stat_ime_jp_a2_s0, R.drawable.stat_ime_jp_a2_s1, R.drawable.stat_ime_jp_a2_s2,
+    };
+
+    private static final int[] STATUS_ICONS_EN = {
+        R.drawable.stat_ime_en_a0_s0, R.drawable.stat_ime_en_a0_s1, R.drawable.stat_ime_en_a0_s2,
+        R.drawable.stat_ime_en_a1_s0, R.drawable.stat_ime_en_a1_s1, R.drawable.stat_ime_en_a1_s2,
+        R.drawable.stat_ime_en_a2_s0, R.drawable.stat_ime_en_a2_s1, R.drawable.stat_ime_en_a2_s2,
+    };
     private ScrollView expandedScroll;
     private CandidateFlow expandedCandidates;
     private ClipboardPanel clipboardPanel;
@@ -124,6 +151,7 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         super.onCreate();
         theme = Theme.of(this);
         displayFont = ImeFont.selected(this);
+        hwConfig = HardwareKeyConfig.load(this);
         refineThread.start();
         refiner = new Handler(refineThread.getLooper());
         loadEngine();
@@ -253,6 +281,7 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
 
     @Override
     public void onDestroy() {
+        clearStatusIcon();
         main.removeCallbacksAndMessages(null);
         cancelLive();
         cancelCloud();
@@ -674,6 +703,7 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
     @Override
     public void onWindowHidden() {
         super.onWindowHidden();
+        clearHardwareModifiers();
         // The candidate-only window stays across a change of editor and ends
         // only when the window closes.
         if (hardwareCandidates) stopCursorUpdates();
@@ -772,6 +802,8 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         super.onStartInput(attr, restarting);
         hidingInput = false;
         consumedKeys.clear();
+        clearHardwareModifiers();
+        hwConfig = HardwareKeyConfig.load(this);
         cancelLive();
         cancelCloud();
         clearUndo();
@@ -822,12 +854,14 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         }
         syncLeftContext();
         showCandidates(new String[0], -1, false);
+        updateStatusIcon();
     }
 
     @Override
     public void onStartInputView(EditorInfo attr, boolean restarting) {
         super.onStartInputView(attr, restarting);
         hidingInput = false;
+        hwConfig = HardwareKeyConfig.load(this);
         setInputLayout();
         if (hardwareCandidates) {
             // A new editor starts with no candidates. Without soft keys the
@@ -915,6 +949,8 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
     public void onFinishInput() {
         hidingInput = true;
         consumedKeys.clear();
+        clearHardwareModifiers();
+        clearStatusIcon();
         cancelLive();
         cancelCloud();
         clearUndo();
@@ -974,6 +1010,20 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         setJapaneseMode(english);
     }
 
+    private void toggleHardwareMode() {
+        boolean before = english;
+        onToggleMode();
+        if (english != before && (hardwareCandidates || !isInputViewShown())) {
+            showModeToast(english ? "A（英数）" : "あ（日本語）");
+        }
+    }
+
+    private void showModeToast(String label) {
+        if (modeToast != null) modeToast.cancel();
+        modeToast = Toast.makeText(this, label, Toast.LENGTH_SHORT);
+        modeToast.show();
+    }
+
     private void setJapaneseMode(boolean japanese) {
         if (fieldPassword) return;
         boolean wantEnglish = !japanese;
@@ -985,6 +1035,191 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         if (!fieldEnglish) chosenEnglish = english;
         if (keyboard != null) keyboard.setEnglish(english);
         updateKeys();
+        updateStatusIcon();
+    }
+
+    private void clearHardwareModifiers() {
+        hwCtrlDown = false;
+        hwSymDown = false;
+        hwRightShiftDown = false;
+        hwLeftShiftDown = false;
+        hwAltDown = false;
+        stickyCtrl.reset();
+        stickyAlt.reset();
+        stickyShift.reset();
+    }
+
+    private void clearStatusIcon() {
+        if (shownStatusIcon != 0) {
+            hideStatusIcon();
+            shownStatusIcon = 0;
+        }
+    }
+
+    private void updateStatusIcon() {
+        if (!hwConfig.statusIcon || getCurrentInputEditorInfo() == null) {
+            clearStatusIcon();
+            return;
+        }
+        int altState = hwConfig.stickyModifiers ? stickyAlt.indicatorState() : (hwAltDown ? 1 : 0);
+        int shiftState = hwConfig.stickyModifiers
+                ? stickyShift.indicatorState()
+                : ((hwLeftShiftDown || hwRightShiftDown) ? 1 : 0);
+        boolean activeHw = !softKeysShown() || hardwareCandidates || hardwareKeySeen
+                || altState > 0 || shiftState > 0;
+        if (!activeHw) {
+            clearStatusIcon();
+            return;
+        }
+        int idx = Math.max(0, Math.min(2, altState)) * 3 + Math.max(0, Math.min(2, shiftState));
+        int resId = (english ? STATUS_ICONS_EN : STATUS_ICONS_JP)[idx];
+        if (resId != shownStatusIcon) {
+            showStatusIcon(resId);
+            shownStatusIcon = resId;
+        }
+    }
+
+    private void consumeStickyModifiers() {
+        if (!hwConfig.stickyModifiers) return;
+        stickyCtrl.onNonModifierKey();
+        stickyAlt.onNonModifierKey();
+        stickyShift.onNonModifierKey();
+        updateStatusIcon();
+    }
+
+    private boolean isStickyCtrlKey(int keyCode) {
+        return hwConfig.stickyModifiers
+                && (keyCode == KeyEvent.KEYCODE_CTRL_LEFT || keyCode == KeyEvent.KEYCODE_CTRL_RIGHT)
+                && !hwConfig.shortcuts.isEmpty();
+    }
+
+    private boolean isStickyAltKey(int keyCode) {
+        return hwConfig.stickyModifiers
+                && (keyCode == KeyEvent.KEYCODE_ALT_LEFT || keyCode == KeyEvent.KEYCODE_ALT_RIGHT)
+                && !hwConfig.isPseudoCtrlKey(keyCode);
+    }
+
+    private boolean isStickyShiftKey(int keyCode) {
+        return hwConfig.stickyModifiers
+                && (keyCode == KeyEvent.KEYCODE_SHIFT_LEFT || keyCode == KeyEvent.KEYCODE_SHIFT_RIGHT)
+                && !hwConfig.isPseudoCtrlKey(keyCode);
+    }
+
+    private boolean onHardwareModifierDown(int keyCode, KeyEvent event) {
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_CTRL_LEFT:
+            case KeyEvent.KEYCODE_CTRL_RIGHT:
+                hwCtrlDown = true;
+                if (isStickyCtrlKey(keyCode)) {
+                    int before = stickyCtrl.indicatorState();
+                    stickyCtrl.onKeyDown(event.getRepeatCount());
+                    int after = stickyCtrl.indicatorState();
+                    if (before != HardwareKeyConfig.StickyModifier.LOCKED
+                            && after == HardwareKeyConfig.StickyModifier.LOCKED) {
+                        showModeToast("Ctrl ロック");
+                    } else if (before == HardwareKeyConfig.StickyModifier.LOCKED
+                            && after == HardwareKeyConfig.StickyModifier.OFF) {
+                        showModeToast("Ctrl 解除");
+                    }
+                }
+                return !hwConfig.shortcuts.isEmpty();
+            case KeyEvent.KEYCODE_SYM:
+                hwSymDown = true;
+                return hwConfig.consumesSymKey();
+            case KeyEvent.KEYCODE_SHIFT_RIGHT:
+                hwRightShiftDown = true;
+                if (isStickyShiftKey(keyCode)) {
+                    stickyShift.onKeyDown(event.getRepeatCount());
+                    updateStatusIcon();
+                    return true;
+                }
+                updateStatusIcon();
+                return false;
+            case KeyEvent.KEYCODE_SHIFT_LEFT:
+                hwLeftShiftDown = true;
+                if (isStickyShiftKey(keyCode)) {
+                    stickyShift.onKeyDown(event.getRepeatCount());
+                    updateStatusIcon();
+                    return true;
+                }
+                updateStatusIcon();
+                return false;
+            case KeyEvent.KEYCODE_ALT_LEFT:
+            case KeyEvent.KEYCODE_ALT_RIGHT:
+                hwAltDown = true;
+                if (isStickyAltKey(keyCode)) {
+                    stickyAlt.onKeyDown(event.getRepeatCount());
+                    updateStatusIcon();
+                    return true;
+                }
+                updateStatusIcon();
+                return false;
+            default:
+                return false;
+        }
+    }
+
+    private void onHardwareModifierUp(int keyCode) {
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_CTRL_LEFT:
+            case KeyEvent.KEYCODE_CTRL_RIGHT:
+                hwCtrlDown = false;
+                if (isStickyCtrlKey(keyCode)) stickyCtrl.onKeyUp();
+                recordHardwareKeyEvent(KeyEvent.keyCodeToString(keyCode).replace("KEYCODE_", "") + "↑");
+                break;
+            case KeyEvent.KEYCODE_SYM:
+                hwSymDown = false;
+                recordHardwareKeyEvent("SYM↑");
+                break;
+            case KeyEvent.KEYCODE_SHIFT_RIGHT:
+                hwRightShiftDown = false;
+                if (isStickyShiftKey(keyCode)) stickyShift.onKeyUp();
+                updateStatusIcon();
+                break;
+            case KeyEvent.KEYCODE_SHIFT_LEFT:
+                hwLeftShiftDown = false;
+                if (isStickyShiftKey(keyCode)) stickyShift.onKeyUp();
+                updateStatusIcon();
+                break;
+            case KeyEvent.KEYCODE_ALT_LEFT:
+            case KeyEvent.KEYCODE_ALT_RIGHT:
+                hwAltDown = false;
+                if (isStickyAltKey(keyCode)) stickyAlt.onKeyUp();
+                updateStatusIcon();
+                break;
+            default:
+                break;
+        }
+    }
+
+    private boolean isConvertingNow() {
+        return !english && composing && ctx != 0 && Native.converting(ctx);
+    }
+
+    private boolean effectiveCtrl(KeyEvent event) {
+        return event.isCtrlPressed() || hwCtrlDown
+                || (hwConfig.stickyModifiers && stickyCtrl.isActive());
+    }
+
+    private boolean effectiveAlt(KeyEvent event) {
+        return event.isAltPressed() || hwAltDown
+                || (hwConfig.stickyModifiers && stickyAlt.isActive());
+    }
+
+    private boolean effectiveShift(KeyEvent event) {
+        return event.isShiftPressed() || hwLeftShiftDown || hwRightShiftDown
+                || (hwConfig.stickyModifiers && stickyShift.isActive());
+    }
+
+    private int effectiveMetaState(KeyEvent event, boolean alt, boolean shift) {
+        int meta = event.getMetaState();
+        if (alt && (meta & KeyEvent.META_ALT_ON) == 0) {
+            meta |= KeyEvent.META_ALT_ON | KeyEvent.META_ALT_LEFT_ON;
+        }
+        if (shift && (meta & KeyEvent.META_SHIFT_ON) == 0) {
+            meta |= KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON;
+        }
+        return meta;
     }
 
     @Override
@@ -992,65 +1227,151 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         if (getCurrentInputConnection() == null || getCurrentInputEditorInfo() == null) {
             return super.onKeyDown(keyCode, event);
         }
+        if (!hardwareKeySeen) {
+            hardwareKeySeen = true;
+            updateStatusIcon();
+        }
         if (KeyEvent.isModifierKey(keyCode)
                 || keyCode == KeyEvent.KEYCODE_CAPS_LOCK
                 || keyCode == KeyEvent.KEYCODE_NUM_LOCK
                 || keyCode == KeyEvent.KEYCODE_SCROLL_LOCK
                 || keyCode == KeyEvent.KEYCODE_FUNCTION) {
-            return super.onKeyDown(keyCode, event);
-        }
-        if (handleHardwareModeKey(keyCode, event)) {
-            consumedKeys.add(keyCode);
-            return true;
-        }
-        if (english) {
-            return super.onKeyDown(keyCode, event);
-        }
-        // Right after committing a reading with letters left in it (とーkん),
-        // Backspace edits the reading again, as on the soft keyboard.
-        if (keyCode == KeyEvent.KEYCODE_DEL && !composing && undoTarget != null && ctx != 0
-                && !event.isCtrlPressed() && !event.isAltPressed() && !event.isMetaPressed()
-                && !event.isShiftPressed() && Native.backspaceReopens(ctx) && takeBack(true)) {
-            consumedKeys.add(keyCode);
-            return true;
-        }
-        if (keyCode == KeyEvent.KEYCODE_DEL
-                && event.isCtrlPressed()
-                && !event.isAltPressed()
-                && !event.isMetaPressed()
-                && !event.isShiftPressed()) {
-            if (!composing && undoTarget != null) {
-                onUndo();
+            boolean consumed = onHardwareModifierDown(keyCode, event);
+            recordHardwareKey(keyCode, event, consumed ? "mod*" : "mod");
+            if (consumed) {
                 consumedKeys.add(keyCode);
                 return true;
             }
             return super.onKeyDown(keyCode, event);
         }
-        if (event.isCtrlPressed() || event.isAltPressed() || event.isMetaPressed()) {
-            return super.onKeyDown(keyCode, event);
-        }
-        int code = hardwareKeyCode(keyCode, event);
-        if (code != 0 && handleHardwareEngineKey(code)) {
+        boolean ctrl = effectiveCtrl(event);
+        boolean alt = effectiveAlt(event);
+        boolean shift = effectiveShift(event);
+        int meta = effectiveMetaState(event, alt, shift);
+
+        if (handleHardwareModeKey(keyCode, event, ctrl, alt, shift)) {
+            recordHardwareKey(keyCode, event, "mode");
+            consumeStickyModifiers();
             consumedKeys.add(keyCode);
             return true;
+        }
+        if (handleHardwareShortcut(keyCode, event, ctrl)) {
+            recordHardwareKey(keyCode, event, "shortcut");
+            consumeStickyModifiers();
+            consumedKeys.add(keyCode);
+            return true;
+        }
+        recordHardwareKey(keyCode, event, english ? "en" : "jp");
+        if (english) {
+            if (!event.isCtrlPressed() && !hwCtrlDown && !event.isMetaPressed() && (alt || shift)) {
+                int ch = event.getUnicodeChar(meta);
+                if (ch >= 0x20 && ch != 0x7F
+                        && (ch & android.view.KeyCharacterMap.COMBINING_ACCENT) == 0) {
+                    InputConnection ic = getCurrentInputConnection();
+                    if (ic != null) ic.commitText(new String(Character.toChars(ch)), 1);
+                    consumeStickyModifiers();
+                    consumedKeys.add(keyCode);
+                    return true;
+                }
+            }
+            if (keyCode == KeyEvent.KEYCODE_ESCAPE) {
+                stickyCtrl.reset();
+                stickyAlt.reset();
+                stickyShift.reset();
+                updateStatusIcon();
+            } else {
+                consumeStickyModifiers();
+            }
+            return super.onKeyDown(keyCode, event);
+        }
+        // Right after committing a reading with letters left in it (とーkん),
+        // Backspace edits the reading again, as on the soft keyboard.
+        if (keyCode == KeyEvent.KEYCODE_DEL && !composing && undoTarget != null && ctx != 0
+                && !ctrl && !alt && !event.isMetaPressed()
+                && !shift && Native.backspaceReopens(ctx) && takeBack(true)) {
+            consumeStickyModifiers();
+            consumedKeys.add(keyCode);
+            return true;
+        }
+        if (keyCode == KeyEvent.KEYCODE_DEL
+                && ctrl
+                && !alt
+                && !event.isMetaPressed()
+                && !shift) {
+            if (!composing && undoTarget != null) {
+                onUndo();
+                consumeStickyModifiers();
+                consumedKeys.add(keyCode);
+                return true;
+            }
+            consumeStickyModifiers();
+            return super.onKeyDown(keyCode, event);
+        }
+        if (event.isCtrlPressed() || hwCtrlDown || event.isMetaPressed()) {
+            consumeStickyModifiers();
+            return super.onKeyDown(keyCode, event);
+        }
+        if (alt) {
+            if (!hwConfig.altKeepComposing) {
+                consumeStickyModifiers();
+                return super.onKeyDown(keyCode, event);
+            }
+            int ch = hardwareAltCharCode(event, meta);
+            if (ch != 0 && handleHardwareEngineKey(ch)) {
+                consumeStickyModifiers();
+                consumedKeys.add(keyCode);
+                return true;
+            }
+            consumeStickyModifiers();
+            return super.onKeyDown(keyCode, event);
+        }
+        int code = hardwareKeyCode(keyCode, event, meta, shift);
+        if (code != 0 && handleHardwareEngineKey(code)) {
+            consumeStickyModifiers();
+            consumedKeys.add(keyCode);
+            return true;
+        }
+        if (keyCode == KeyEvent.KEYCODE_ESCAPE) {
+            stickyCtrl.reset();
+            stickyAlt.reset();
+            stickyShift.reset();
+            updateStatusIcon();
+        } else {
+            consumeStickyModifiers();
         }
         return super.onKeyDown(keyCode, event);
     }
 
     @Override
     public boolean onKeyUp(int keyCode, KeyEvent event) {
+        onHardwareModifierUp(keyCode);
         if (consumedKeys.remove(keyCode)) return true;
         return super.onKeyUp(keyCode, event);
     }
 
-    private boolean handleHardwareModeKey(int keyCode, KeyEvent event) {
+    private boolean handleHardwareModeKey(int keyCode, KeyEvent event, boolean ctrl, boolean alt, boolean shift) {
         switch (keyCode) {
+            case KeyEvent.KEYCODE_SPACE:
+                if (alt && !ctrl && !event.isMetaPressed() && !shift && hwConfig.altSpaceToggle) {
+                    if (event.getRepeatCount() == 0) toggleHardwareMode();
+                    return true;
+                }
+                if (shift && !ctrl && !alt && !event.isMetaPressed()) {
+                    if (isConvertingNow()) {
+                        return handleHardwareEngineKey(Native.KEY_UP);
+                    }
+                    if (hwConfig.shiftSpaceToggle) {
+                        if (event.getRepeatCount() == 0) toggleHardwareMode();
+                        return true;
+                    }
+                }
+                return false;
             case KeyEvent.KEYCODE_ZENKAKU_HANKAKU:
-                if (event.getRepeatCount() == 0) onToggleMode();
+                if (event.getRepeatCount() == 0) toggleHardwareMode();
                 return true;
             case KeyEvent.KEYCODE_GRAVE:
-                if (event.isAltPressed() && !event.isCtrlPressed() && !event.isMetaPressed()) {
-                    if (event.getRepeatCount() == 0) onToggleMode();
+                if (alt && !ctrl && !event.isMetaPressed()) {
+                    if (event.getRepeatCount() == 0) toggleHardwareMode();
                     return true;
                 }
                 return false;
@@ -1078,9 +1399,150 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         }
     }
 
-    private int hardwareKeyCode(int keyCode, KeyEvent event) {
+    private boolean handleHardwareShortcut(int keyCode, KeyEvent event, boolean ctrl) {
+        if (event.isMetaPressed()) return false;
+        if (!hwConfig.isShortcutModifierActive(event.getMetaState(),
+                ctrl, hwSymDown, hwRightShiftDown, hwLeftShiftDown, hwAltDown)) {
+            return false;
+        }
+        int action = hwConfig.actionFor(keyCode);
+        if (action == HardwareKeyConfig.ACTION_NONE) return false;
+        if (event.getRepeatCount() > 0 && !HardwareKeyConfig.isRepeatableAction(action)) {
+            return true;
+        }
+        return executeHardwareAction(action);
+    }
+
+    private void recordHardwareKeyEvent(String entry) {
+        if (privateField) return;
+        recentHardwareKeys.addLast(entry);
+        while (recentHardwareKeys.size() > 4) recentHardwareKeys.removeFirst();
+        lastHardwareKeyInfo = String.join(" → ", recentHardwareKeys);
+    }
+
+    private void recordHardwareKey(int keyCode, KeyEvent event, String route) {
+        if (privateField) return;
+        String name = KeyEvent.keyCodeToString(keyCode).replace("KEYCODE_", "");
+        recordHardwareKeyEvent(name + "↓(0x" + Integer.toHexString(event.getMetaState())
+                + "," + route + ")");
+    }
+
+    private boolean executeHardwareAction(int action) {
+        InputConnection ic = getCurrentInputConnection();
+        switch (action) {
+            case HardwareKeyConfig.ACTION_UP:
+                if (!english && composing) return handleHardwareEngineKey(Native.KEY_UP);
+                sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_UP);
+                return true;
+            case HardwareKeyConfig.ACTION_DOWN:
+                if (!english && composing) return handleHardwareEngineKey(Native.KEY_DOWN);
+                sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_DOWN);
+                return true;
+            case HardwareKeyConfig.ACTION_LEFT:
+                if (!english && composing) return handleHardwareEngineKey(Native.KEY_LEFT);
+                if (ic != null) moveCaret(ic, false);
+                else sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_LEFT);
+                return true;
+            case HardwareKeyConfig.ACTION_RIGHT:
+                if (!english && composing) return handleHardwareEngineKey(Native.KEY_RIGHT);
+                if (ic != null) moveCaret(ic, true);
+                else sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_RIGHT);
+                return true;
+            case HardwareKeyConfig.ACTION_HOME:
+                if (!english && composing) return handleHardwareEngineKey(Native.KEY_HOME);
+                sendDownUpKeyEvents(KeyEvent.KEYCODE_MOVE_HOME);
+                return true;
+            case HardwareKeyConfig.ACTION_END:
+                if (!english && composing) return handleHardwareEngineKey(Native.KEY_END);
+                sendDownUpKeyEvents(KeyEvent.KEYCODE_MOVE_END);
+                return true;
+            case HardwareKeyConfig.ACTION_SELECT_ALL_OR_HOME:
+                if (!english && composing) return handleHardwareEngineKey(Native.KEY_HOME);
+                performEditAction(android.R.id.selectAll, KeyEvent.KEYCODE_A, false);
+                return true;
+            case HardwareKeyConfig.ACTION_SELECT_ALL:
+                performEditAction(android.R.id.selectAll, KeyEvent.KEYCODE_A, true);
+                return true;
+            case HardwareKeyConfig.ACTION_COPY:
+                performEditAction(android.R.id.copy, KeyEvent.KEYCODE_C, false);
+                return true;
+            case HardwareKeyConfig.ACTION_CUT:
+                performEditAction(android.R.id.cut, KeyEvent.KEYCODE_X, true);
+                return true;
+            case HardwareKeyConfig.ACTION_PASTE:
+                performEditAction(android.R.id.paste, KeyEvent.KEYCODE_V, true);
+                return true;
+            case HardwareKeyConfig.ACTION_UNDO:
+                performEditAction(android.R.id.undo, KeyEvent.KEYCODE_Z, false);
+                return true;
+            case HardwareKeyConfig.ACTION_REDO:
+                performEditAction(android.R.id.redo, KeyEvent.KEYCODE_Y, false);
+                return true;
+            case HardwareKeyConfig.ACTION_TO_HIRAGANA:
+                return !english && composing && handleHardwareEngineKey(Native.KEY_TO_HIRAGANA);
+            case HardwareKeyConfig.ACTION_TO_KATAKANA:
+                return !english && composing && handleHardwareEngineKey(Native.KEY_TO_KATAKANA);
+            case HardwareKeyConfig.ACTION_TO_HALF_KATAKANA:
+                return !english && composing && handleHardwareEngineKey(Native.KEY_TO_HALF_KATAKANA);
+            case HardwareKeyConfig.ACTION_TO_FULL_ASCII:
+                return !english && composing && handleHardwareEngineKey(Native.KEY_TO_FULL_ASCII);
+            case HardwareKeyConfig.ACTION_TO_HALF_ASCII:
+                return !english && composing && handleHardwareEngineKey(Native.KEY_TO_HALF_ASCII);
+            case HardwareKeyConfig.ACTION_BACKSPACE:
+                if (!english && composing) return handleHardwareEngineKey(Native.KEY_BACKSPACE);
+                sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
+                return true;
+            case HardwareKeyConfig.ACTION_DELETE:
+                if (!english && composing) return handleHardwareEngineKey(Native.KEY_DELETE);
+                sendDownUpKeyEvents(KeyEvent.KEYCODE_FORWARD_DEL);
+                return true;
+            case HardwareKeyConfig.ACTION_ENTER:
+                if (!english && composing) return handleHardwareEngineKey(Native.KEY_ENTER);
+                sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER);
+                return true;
+            case HardwareKeyConfig.ACTION_ESCAPE:
+                if (!english && composing) return handleHardwareEngineKey(Native.KEY_ESCAPE);
+                sendDownUpKeyEvents(KeyEvent.KEYCODE_ESCAPE);
+                return true;
+            case HardwareKeyConfig.ACTION_TOGGLE_MODE:
+                toggleHardwareMode();
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private void performEditAction(int menuActionId, int fallbackCtrlKeyCode, boolean commitComposing) {
+        clearUndo();
+        if (commitComposing && composing && ctx != 0) {
+            apply(Native.commitAll(ctx));
+        }
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null) return;
+        if (!ic.performContextMenuAction(menuActionId)) {
+            sendCtrlKeyEvent(ic, fallbackCtrlKeyCode);
+        }
+    }
+
+    private static void sendCtrlKeyEvent(InputConnection ic, int keyCode) {
+        long now = android.os.SystemClock.uptimeMillis();
+        int meta = KeyEvent.META_CTRL_ON | KeyEvent.META_CTRL_LEFT_ON;
+        int flags = KeyEvent.FLAG_SOFT_KEYBOARD | KeyEvent.FLAG_KEEP_TOUCH_MODE;
+        ic.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, meta,
+                android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0, flags));
+        ic.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0, meta,
+                android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0, flags));
+    }
+
+    private int hardwareAltCharCode(KeyEvent event, int effectiveMeta) {
+        int ch = event.getUnicodeChar(effectiveMeta);
+        int baseCh = event.getUnicodeChar(effectiveMeta & ~KeyEvent.META_ALT_MASK);
+        return HardwareKeyConfig.resolveAltCharacter(ch, baseCh);
+    }
+
+    private int hardwareKeyCode(int keyCode, KeyEvent event, int effectiveMeta, boolean shift) {
         if (keyCode == KeyEvent.KEYCODE_SPACE) {
-            return event.isShiftPressed() ? Native.KEY_HALF_SPACE : Native.KEY_SPACE;
+            return shift ? Native.KEY_HALF_SPACE : Native.KEY_SPACE;
         }
         if (composing) {
             switch (keyCode) {
@@ -1096,9 +1558,9 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
                 case KeyEvent.KEYCODE_TAB:
                     return Native.KEY_TAB;
                 case KeyEvent.KEYCODE_DPAD_LEFT:
-                    return event.isShiftPressed() ? Native.KEY_SHRINK_SEGMENT : Native.KEY_LEFT;
+                    return shift ? Native.KEY_SHRINK_SEGMENT : Native.KEY_LEFT;
                 case KeyEvent.KEYCODE_DPAD_RIGHT:
-                    return event.isShiftPressed() ? Native.KEY_EXTEND_SEGMENT : Native.KEY_RIGHT;
+                    return shift ? Native.KEY_EXTEND_SEGMENT : Native.KEY_RIGHT;
                 case KeyEvent.KEYCODE_DPAD_UP:
                     return Native.KEY_UP;
                 case KeyEvent.KEYCODE_DPAD_DOWN:
@@ -1125,19 +1587,19 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
                     break;
             }
         }
-        int ch = event.getUnicodeChar();
+        int ch = event.getUnicodeChar(effectiveMeta);
         if (ch == 0) {
             if (keyCode == KeyEvent.KEYCODE_RO) {
-                ch = event.isShiftPressed() ? '_' : '\\';
+                ch = shift ? '_' : '\\';
             } else if (keyCode == KeyEvent.KEYCODE_YEN) {
-                ch = event.isShiftPressed() ? '|' : '¥';
+                ch = shift ? '|' : '¥';
             }
         }
         if (ch < 0x20 || ch == 0x7F
                 || (ch & android.view.KeyCharacterMap.COMBINING_ACCENT) != 0) {
             return 0;
         }
-        if (event.isShiftPressed() && ch >= 'A' && ch <= 'Z') {
+        if (shift && ch >= 'A' && ch <= 'Z') {
             return ch | Native.SHIFTED;
         }
         return ch;
