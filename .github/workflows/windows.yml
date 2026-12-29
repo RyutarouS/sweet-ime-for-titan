@@ -352,8 +352,8 @@ jobs:
       - name: Store the APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: SweetIME-Android
           path: out/SweetIME-Android.apk
+          archive: false
           if-no-files-found: error
 
   android-smoke:
@@ -368,7 +368,7 @@ jobs:
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: SweetIME-Android
+          name: SweetIME-Android.apk
           path: out
 
       - name: Enable KVM for the emulator
@@ -808,7 +808,7 @@ jobs:
       - name: Download release packages in parallel
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          pattern: 'SweetIME-{Windows,Android,macOS,Linux-x86_64,Linux-aarch64}'
+          pattern: 'SweetIME-{Windows,Android.apk,macOS,Linux-x86_64,Linux-aarch64}'
           merge-multiple: true
           path: out
 
